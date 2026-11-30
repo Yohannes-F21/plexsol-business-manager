@@ -182,45 +182,134 @@ async function seed() {
   const templates = [
     {
       key: "subscription_reminder",
-      subject: "Subscription reminder: {{subscription_name}}",
+      subject: "Action required: subscription renewal — {{subscription_name}}",
       bodyHtml:
-        "<p>Hello,</p><p>This is a reminder that <strong>{{subscription_name}}</strong>" +
-        " ({{vendor}}) expires on <strong>{{expiration_date}}</strong>.</p>" +
-        "<p>Please renew before the expiration date to avoid service interruption.</p>" +
-        "<p>Regards,<br/>Plexsol Business Manager</p>",
+        "<p>Dear Administrator,</p>" +
+        "<p>This notice is to advise that the following company subscription is approaching " +
+        "renewal and requires your attention.</p>" +
+        "<p>" +
+        "<strong>Subscription:</strong> {{subscription_name}}<br/>" +
+        "<strong>Vendor:</strong> {{vendor}}<br/>" +
+        "<strong>Expiration date:</strong> {{expiration_date}}" +
+        "</p>" +
+        "<p>Kindly review the subscription record, confirm whether renewal is required, and " +
+        "complete any necessary payment or cancellation steps before the expiration date to " +
+        "avoid service interruption.</p>" +
+        "<p>This message was generated automatically by Plexsol Business Manager.</p>" +
+        "<p>Yours faithfully,<br/>Plexsol Technologies<br/>Operations</p>",
       bodyText:
-        "Reminder: {{subscription_name}} expires on {{expiration_date}}. Please renew before expiration.",
+        "Dear Administrator,\n\n" +
+        "This notice is to advise that the following company subscription is approaching renewal " +
+        "and requires your attention.\n\n" +
+        "Subscription: {{subscription_name}}\n" +
+        "Vendor: {{vendor}}\n" +
+        "Expiration date: {{expiration_date}}\n\n" +
+        "Kindly review the subscription record, confirm whether renewal is required, and complete " +
+        "any necessary payment or cancellation steps before the expiration date to avoid service " +
+        "interruption.\n\n" +
+        "This message was generated automatically by Plexsol Business Manager.\n\n" +
+        "Yours faithfully,\nPlexsol Technologies\nOperations",
       description: "Subscription expiration reminder (before, on day, or after)",
     },
     {
       key: "maintenance_due_reminder",
-      subject: "Maintenance payment due tomorrow — {{project_name}}",
+      subject: "Maintenance fee payment notice — {{project_name}}",
       bodyHtml:
         "<p>Dear {{client_name}},</p>" +
-        "<p>This is a professional reminder that the maintenance payment for " +
-        "<strong>{{project_name}}</strong> is due on <strong>{{due_date}}</strong>.</p>" +
-        "<p>Outstanding balance: <strong>{{outstanding}} {{currency_code}}</strong> " +
-        "(invoice amount {{amount}} {{currency_code}}).</p>" +
-        "<p>{{payment_instructions}}</p>" +
-        "<p>Thank you,<br/>Plexsol Business Manager</p>",
+        "<p>We hope this message finds you well. We are writing to remind you that the " +
+        "maintenance fee for the project referenced below will fall due shortly.</p>" +
+        "<p>" +
+        "<strong>Project:</strong> {{project_name}}<br/>" +
+        "<strong>Due date:</strong> {{due_date}}<br/>" +
+        "<strong>Invoice amount:</strong> {{amount}} {{currency_code}}<br/>" +
+        "<strong>Outstanding balance:</strong> {{outstanding}} {{currency_code}}" +
+        "</p>" +
+        "<p>We kindly request that payment of the outstanding balance be arranged on or before " +
+        "the due date.</p>" +
+        "<p><strong>Payment instructions</strong><br/>{{payment_instructions}}</p>" +
+        "<p>Should you have already settled this amount, please disregard this notice or contact " +
+        "us with proof of payment so that our records may be updated.</p>" +
+        "<p>We appreciate your continued partnership and thank you for your prompt attention to " +
+        "this matter.</p>" +
+        "<p>Yours sincerely,<br/>Plexsol Technologies<br/>Accounts Receivable</p>",
       bodyText:
-        "Maintenance payment for {{project_name}} is due on {{due_date}}. " +
-        "Outstanding: {{outstanding}} {{currency_code}}. {{payment_instructions}}",
+        "Dear {{client_name}},\n\n" +
+        "We hope this message finds you well. We are writing to remind you that the maintenance " +
+        "fee for the project referenced below will fall due shortly.\n\n" +
+        "Project: {{project_name}}\n" +
+        "Due date: {{due_date}}\n" +
+        "Invoice amount: {{amount}} {{currency_code}}\n" +
+        "Outstanding balance: {{outstanding}} {{currency_code}}\n\n" +
+        "We kindly request that payment of the outstanding balance be arranged on or before the " +
+        "due date.\n\n" +
+        "Payment instructions\n{{payment_instructions}}\n\n" +
+        "Should you have already settled this amount, please disregard this notice or contact us " +
+        "with proof of payment so that our records may be updated.\n\n" +
+        "We appreciate your continued partnership and thank you for your prompt attention to " +
+        "this matter.\n\n" +
+        "Yours sincerely,\nPlexsol Technologies\nAccounts Receivable",
       description: "Automatic email one day before due date when balance remains",
     },
     {
+      key: "password_reset",
+      subject: "Reset your Plexsol Business Manager password",
+      bodyHtml:
+        "<p>Dear {{user_name}},</p>" +
+        "<p>We received a request to reset the password for your Plexsol Business Manager account " +
+        "({{user_email}}).</p>" +
+        "<p>Please use the secure link below to choose a new password. This link will expire in " +
+        "<strong>{{expires_in_minutes}} minutes</strong> and may be used only once.</p>" +
+        "<p><a href=\"{{reset_url}}\">Reset your password</a></p>" +
+        "<p>If the button above does not work, copy and paste this address into your browser:</p>" +
+        "<p>{{reset_url}}</p>" +
+        "<p>If you did not request a password reset, you may safely ignore this message. Your " +
+        "current password will remain unchanged.</p>" +
+        "<p>Yours faithfully,<br/>Plexsol Technologies<br/>Operations</p>",
+      bodyText:
+        "Dear {{user_name}},\n\n" +
+        "We received a request to reset the password for your Plexsol Business Manager account " +
+        "({{user_email}}).\n\n" +
+        "Open this link to choose a new password (expires in {{expires_in_minutes}} minutes, " +
+        "one-time use):\n{{reset_url}}\n\n" +
+        "If you did not request a password reset, you may safely ignore this message.\n\n" +
+        "Yours faithfully,\nPlexsol Technologies\nOperations",
+      description: "Password reset link for active application users",
+    },
+    {
       key: "overdue_payment",
-      subject: "Overdue maintenance payment — {{project_name}}",
+      subject: "Overdue account notice — {{project_name}}",
       bodyHtml:
         "<p>Dear {{client_name}},</p>" +
-        "<p>Our records show that payment for <strong>{{project_name}}</strong> " +
-        "was due on <strong>{{due_date}}</strong> and remains outstanding.</p>" +
-        "<p>Outstanding balance: <strong>{{outstanding}} {{currency_code}}</strong>.</p>" +
-        "<p>{{payment_instructions}}</p>" +
-        "<p>Please arrange payment at your earliest convenience.</p>" +
-        "<p>Regards,<br/>Plexsol Business Manager</p>",
+        "<p>We write regarding an outstanding maintenance balance on your account. According to " +
+        "our records, payment for the project below remains unpaid past the agreed due date.</p>" +
+        "<p>" +
+        "<strong>Project:</strong> {{project_name}}<br/>" +
+        "<strong>Original due date:</strong> {{due_date}}<br/>" +
+        "<strong>Outstanding balance:</strong> {{outstanding}} {{currency_code}}" +
+        "</p>" +
+        "<p>We respectfully request that the outstanding amount be settled at your earliest " +
+        "convenience to keep the maintenance agreement in good standing.</p>" +
+        "<p><strong>Payment instructions</strong><br/>{{payment_instructions}}</p>" +
+        "<p>If payment has already been made, please accept our apologies and forward the " +
+        "remittance advice so we may reconcile your account without delay. If you wish to discuss " +
+        "a payment arrangement, we will be glad to assist.</p>" +
+        "<p>Thank you for your immediate attention to this matter.</p>" +
+        "<p>Yours sincerely,<br/>Plexsol Technologies<br/>Accounts Receivable</p>",
       bodyText:
-        "Overdue: {{project_name}} was due {{due_date}}. Outstanding {{outstanding}} {{currency_code}}. {{payment_instructions}}",
+        "Dear {{client_name}},\n\n" +
+        "We write regarding an outstanding maintenance balance on your account. According to our " +
+        "records, payment for the project below remains unpaid past the agreed due date.\n\n" +
+        "Project: {{project_name}}\n" +
+        "Original due date: {{due_date}}\n" +
+        "Outstanding balance: {{outstanding}} {{currency_code}}\n\n" +
+        "We respectfully request that the outstanding amount be settled at your earliest " +
+        "convenience to keep the maintenance agreement in good standing.\n\n" +
+        "Payment instructions\n{{payment_instructions}}\n\n" +
+        "If payment has already been made, please accept our apologies and forward the remittance " +
+        "advice so we may reconcile your account without delay. If you wish to discuss a payment " +
+        "arrangement, we will be glad to assist.\n\n" +
+        "Thank you for your immediate attention to this matter.\n\n" +
+        "Yours sincerely,\nPlexsol Technologies\nAccounts Receivable",
       description: "Draft only — requires administrator approval before send",
     },
   ];
@@ -280,12 +369,12 @@ async function seed() {
     where: { key: "payment_instructions" },
     update: {
       value:
-        "Please transfer the outstanding balance to the account on file and include the project name as the payment reference.",
+        "Kindly transfer the outstanding balance to the bank account on file with Plexsol Technologies. Please include the project name as the payment reference so that your remittance can be allocated promptly.",
     },
     create: {
       key: "payment_instructions",
       value:
-        "Please transfer the outstanding balance to the account on file and include the project name as the payment reference.",
+        "Kindly transfer the outstanding balance to the bank account on file with Plexsol Technologies. Please include the project name as the payment reference so that your remittance can be allocated promptly.",
       description: "Reusable payment instructions inserted into billing emails",
     },
   });

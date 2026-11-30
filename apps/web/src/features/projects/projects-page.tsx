@@ -18,6 +18,7 @@ import {
   Trash2,
 } from "lucide-react";
 import {
+  PROJECT_STATUS_OPTIONS,
   projectCreateSchema,
   type ProjectCreateInput,
 } from "@plexsol/shared";
@@ -36,8 +37,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Combobox } from "@/components/ui/combobox";
+import { CurrencySelect } from "@/components/ui/currency-select";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -52,7 +54,9 @@ import { ClientsProjectsTabs } from "@/features/clients/clients-projects-tabs";
 import { SummaryCard } from "@/components/crud/summary-card";
 import { clientsApi } from "@/features/clients/api";
 import { ApiError } from "@/lib/api";
+import { comboboxField } from "@/lib/combobox-field";
 import { formatDate, formatMoney, labelize, toDateInputValue } from "@/lib/format";
+import { toastError, toastSuccess } from "@/lib/toast";
 import { projectsApi, type Project } from "./api";
 
 const projectStatusVariant: Record<
@@ -61,9 +65,18 @@ const projectStatusVariant: Record<
 > = {
   IN_PROGRESS: "success",
   COMPLETED: "default",
+  DELIVERED: "success",
   ON_HOLD: "warning",
   CANCELLED: "muted",
 };
+
+const projectStatusFilterOptions = [
+  { value: "all", label: "Status: All" },
+  ...PROJECT_STATUS_OPTIONS.map((option) => ({
+    value: option.value,
+    label: option.label,
+  })),
+];
 
 export function ProjectsPage() {
   const queryClient = useQueryClient();
@@ -146,6 +159,7 @@ export function ProjectsPage() {
       return projectsApi.create(payload);
     },
     onSuccess: async () => {
+      toastSuccess(editing ? "Project updated" : "Project created");
       setFormOpen(false);
       setEditing(null);
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
@@ -161,8 +175,12 @@ export function ProjectsPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => projectsApi.remove(id),
     onSuccess: async () => {
+      toastSuccess("Project deleted");
       setDeleting(null);
       await queryClient.invalidateQueries({ queryKey: ["projects"] });
+    },
+    onError: (error) => {
+      toastError(error);
     },
   });
 
@@ -287,20 +305,16 @@ export function ProjectsPage() {
         }}
         searchPlaceholder="Search projects by name or client…"
         filters={
-          <Select
+          <Combobox
+            className="w-48"
             value={status}
-            onChange={(event) => {
-              setStatus(event.target.value);
+            onChange={(value) => {
+              setStatus(value);
               setPage(1);
             }}
-            className="w-44"
-          >
-            <option value="all">Status: All</option>
-            <option value="IN_PROGRESS">In progress</option>
-            <option value="COMPLETED">Completed</option>
-            <option value="ON_HOLD">On hold</option>
-            <option value="CANCELLED">Cancelled</option>
-          </Select>
+            options={projectStatusFilterOptions}
+            placeholder="Status"
+          />
         }
       />
 
@@ -327,6 +341,7 @@ export function ProjectsPage() {
                 <TableHead className="pl-5 md:pl-6">Project</TableHead>
                 <TableHead>Client</TableHead>
                 <TableHead className="text-right">Agreed Price</TableHead>
+                <TableHead className="text-right">Remaining</TableHead>
                 <TableHead>Status</TableHead>
                 <TableHead>Dates</TableHead>
                 <TableHead className="pr-5 text-right md:pr-6">Actions</TableHead>
@@ -358,6 +373,12 @@ export function ProjectsPage() {
                   <TableCell className="text-right font-medium tabular-nums">
                     {formatMoney(project.agreedPrice, project.currencyCode)}
                   </TableCell>
+                  <TableCell className="text-right font-medium tabular-nums">
+                    {formatMoney(
+                      project.remainingBalance ?? project.agreedPrice,
+                      project.currencyCode,
+                    )}
+                  </TableCell>
                   <TableCell>
                     <Badge variant={projectStatusVariant[project.status]}>
                       {labelize(project.status)}
@@ -368,35 +389,38 @@ export function ProjectsPage() {
                     {formatDate(project.endDate)}
                   </TableCell>
                   <TableCell className="pr-5 text-right md:pr-6">
-                    <div className="flex justify-end gap-1">
+                    <div className="flex justify-end gap-0.5">
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon"
+                        size="icon-sm"
                         asChild
+                        title="View project"
                         aria-label={`View ${project.name}`}
                       >
                         <Link to={`/projects/${project.id}`}>
-                          <Eye className="size-5" strokeWidth={1.75} />
+                          <Eye strokeWidth={1.75} />
                         </Link>
                       </Button>
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon"
+                        size="icon-sm"
+                        title="Edit project"
                         aria-label={`Edit ${project.name}`}
                         onClick={() => openEdit(project)}
                       >
-                        <Pencil className="size-5" strokeWidth={1.75} />
+                        <Pencil strokeWidth={1.75} />
                       </Button>
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon"
+                        size="icon-sm"
+                        title="Delete project"
                         aria-label={`Delete ${project.name}`}
                         onClick={() => setDeleting(project)}
                       >
-                        <Trash2 className="size-5" strokeWidth={1.75} />
+                        <Trash2 strokeWidth={1.75} />
                       </Button>
                     </div>
                   </TableCell>
@@ -440,14 +464,22 @@ export function ProjectsPage() {
               htmlFor="clientId"
               error={form.formState.errors.clientId?.message}
             >
-              <Select id="clientId" {...form.register("clientId")}>
-                <option value="">Select client</option>
-                {clientOptions.map((client) => (
-                  <option key={client.id} value={client.id}>
-                    {client.name}
-                  </option>
-                ))}
-              </Select>
+              <Combobox
+                id="clientId"
+                options={clientOptions.map((client) => ({
+                  value: client.id,
+                  label: client.name,
+                  keywords: [
+                    client.contactPerson,
+                    client.tinNumber,
+                    client.clientType,
+                  ]
+                    .filter(Boolean)
+                    .join(" "),
+                }))}
+                placeholder="Search client…"
+                {...comboboxField(form, "clientId")}
+              />
             </FormField>
             <FormField
               label="Name"
@@ -480,21 +512,23 @@ export function ProjectsPage() {
                 htmlFor="currencyCode"
                 error={form.formState.errors.currencyCode?.message}
               >
-                <Input
+                <CurrencySelect
                   id="currencyCode"
-                  maxLength={3}
-                  {...form.register("currencyCode")}
+                  {...comboboxField(form, "currencyCode")}
                 />
               </FormField>
             </div>
             <div className="grid gap-4 sm:grid-cols-3">
               <FormField label="Status" htmlFor="status">
-                <Select id="status" {...form.register("status")}>
-                  <option value="IN_PROGRESS">In progress</option>
-                  <option value="COMPLETED">Completed</option>
-                  <option value="ON_HOLD">On hold</option>
-                  <option value="CANCELLED">Cancelled</option>
-                </Select>
+                <Combobox
+                  id="status"
+                  options={PROJECT_STATUS_OPTIONS.map((option) => ({
+                    value: option.value,
+                    label: option.label,
+                  }))}
+                  placeholder="Search status…"
+                  {...comboboxField(form, "status")}
+                />
               </FormField>
               <FormField label="Start date" htmlFor="startDate">
                 <Input
@@ -503,7 +537,7 @@ export function ProjectsPage() {
                   {...form.register("startDate")}
                 />
               </FormField>
-              <FormField label="End date" htmlFor="endDate">
+              <FormField label="End date (optional)" htmlFor="endDate">
                 <Input id="endDate" type="date" {...form.register("endDate")} />
               </FormField>
             </div>

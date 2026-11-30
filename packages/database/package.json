@@ -27,6 +27,7 @@
     "migrate:status": "node ./scripts/run-prisma.mjs migrate status",
     "studio": "node ./scripts/run-prisma.mjs studio",
     "seed": "tsx prisma/seed.ts",
+    "create-admin": "tsx scripts/create-admin.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "dev": "tsc -p tsconfig.json --watch --preserveWatchOutput"

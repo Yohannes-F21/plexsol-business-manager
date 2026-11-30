@@ -123,6 +123,7 @@ export async function scheduleMaintenanceDueReminders(
     where: {
       dueDate: tomorrow,
       status: { notIn: ["PAID", "CANCELLED"] },
+      agreement: { status: "ACTIVE" },
     },
     include: {
       agreement: { include: { project: { include: { client: true } } } },
@@ -171,8 +172,24 @@ export async function scheduleMaintenanceDueReminders(
   return created;
 }
 
+/** Events still waiting to become / remain a draft. APPROVED is excluded — after send the event may stay APPROVED while the cycle is still unpaid. */
+const OPEN_OVERDUE_EVENT_STATUSES = [
+  "PENDING",
+  "PROCESSING",
+  "AWAITING_APPROVAL",
+] as const;
+
+const OPEN_OVERDUE_EMAIL_STATUSES = [
+  "PENDING",
+  "AWAITING_APPROVAL",
+  "APPROVED",
+  "SENDING",
+] as const;
+
 /**
  * Overdue drafts require administrator approval — never auto-send.
+ * Re-queues a new draft when the cycle is still unpaid and no open draft/event exists
+ * (e.g. after reject/cancel), so dashboard overdue is not stuck without an approval item.
  */
 export async function scheduleOverduePaymentDrafts(
   db: Db,
@@ -184,17 +201,64 @@ export async function scheduleOverduePaymentDrafts(
     where: {
       dueDate: { lt: asOf },
       status: { notIn: ["PAID", "CANCELLED"] },
+      agreement: { status: "ACTIVE" },
     },
     include: {
       agreement: { include: { project: { include: { client: true } } } },
     },
   });
 
-  let created = 0;
-  for (const cycle of cycles) {
+  const candidates = cycles.filter((cycle) => {
     const outstanding = money(cycle.amount).sub(money(cycle.amountAllocated));
-    if (outstanding.lte(0)) continue;
+    return outstanding.gt(0);
+  });
+  const candidateIds = candidates.map((cycle) => cycle.id);
 
+  const [openEvents, openJobs, priorCounts] =
+    candidateIds.length === 0
+      ? [[], [], []]
+      : await Promise.all([
+          db.scheduledEvent.findMany({
+            where: {
+              type: "OVERDUE_PAYMENT_EMAIL",
+              entityId: { in: candidateIds },
+              status: { in: [...OPEN_OVERDUE_EVENT_STATUSES] },
+            },
+            select: { entityId: true },
+          }),
+          db.emailJob.findMany({
+            where: {
+              status: { in: [...OPEN_OVERDUE_EMAIL_STATUSES] },
+              scheduledEvent: {
+                type: "OVERDUE_PAYMENT_EMAIL",
+                entityId: { in: candidateIds },
+              },
+            },
+            select: {
+              scheduledEvent: { select: { entityId: true } },
+            },
+          }),
+          db.scheduledEvent.groupBy({
+            by: ["entityId"],
+            where: {
+              type: "OVERDUE_PAYMENT_EMAIL",
+              entityId: { in: candidateIds },
+            },
+            _count: { _all: true },
+          }),
+        ]);
+
+  const blocked = new Set<string>();
+  for (const event of openEvents) blocked.add(event.entityId);
+  for (const job of openJobs) {
+    if (job.scheduledEvent?.entityId) blocked.add(job.scheduledEvent.entityId);
+  }
+  const priorByCycle = new Map(
+    priorCounts.map((row) => [row.entityId, row._count._all]),
+  );
+
+  let created = 0;
+  for (const cycle of candidates) {
     // Keep status in sync for unpaid past-due cycles.
     if (cycle.status === "PENDING" || cycle.status === "PARTIALLY_PAID") {
       await db.maintenanceBillingCycle.update({
@@ -203,8 +267,16 @@ export async function scheduleOverduePaymentDrafts(
       });
     }
 
+    if (blocked.has(cycle.id)) continue;
+
     const dueKey = dateKey(cycle.dueDate);
-    const idempotencyKey = `overdue:${cycle.id}:${dueKey}`;
+    const outstanding = money(cycle.amount)
+      .sub(money(cycle.amountAllocated))
+      .toString();
+    const priorAttempts = priorByCycle.get(cycle.id) ?? 0;
+    // Allow a fresh draft after prior cancel/reject/sent — unique per attempt.
+    const idempotencyKey = `overdue:${cycle.id}:${dueKey}:r${priorAttempts}`;
+
     try {
       // PENDING + requiresApproval: worker creates a draft email (AWAITING_APPROVAL).
       // Claim never auto-sends these; administrator approval is required.
@@ -224,11 +296,13 @@ export async function scheduleOverduePaymentDrafts(
             toEmail: cycle.agreement.project.client.email,
             amount: cycle.amount.toString(),
             currencyCode: cycle.currencyCode,
-            outstanding: outstanding.toString(),
+            outstanding,
           },
         },
       });
       created += 1;
+      priorByCycle.set(cycle.id, priorAttempts + 1);
+      blocked.add(cycle.id);
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&

@@ -36,6 +36,8 @@ export type DashboardSnapshotPayload = {
     title: string;
     detail: string;
     severity: "action" | "pending" | "retrying";
+    /** In-app path for the related list (not the notifications inbox). */
+    href: string;
   }>;
   summaries: Array<{
     id: "subscriptions" | "maintenance" | "projects";
@@ -163,6 +165,7 @@ export async function buildDashboardSnapshot(
       title: `${expiringSoon.length} subscription${expiringSoon.length === 1 ? "" : "s"} expiring soon`,
       detail: "Due within 7 days",
       severity: "action",
+      href: "/subscriptions?status=EXPIRING_SOON",
     });
   }
   if (overdueCycles > 0) {
@@ -172,6 +175,7 @@ export async function buildDashboardSnapshot(
       title: `${overdueCycles} overdue billing cycle${overdueCycles === 1 ? "" : "s"}`,
       detail: "Outstanding maintenance balances past due",
       severity: "action",
+      href: "/maintenance?tab=cycles&cycleStatus=OVERDUE",
     });
   }
   if (awaitingApproval > 0) {
@@ -179,8 +183,9 @@ export async function buildDashboardSnapshot(
       id: "email-approval",
       category: "Email",
       title: `${awaitingApproval} overdue email draft${awaitingApproval === 1 ? "" : "s"} awaiting approval`,
-      detail: "Never sent automatically",
+      detail: "Never sent automatically — open Pending Approvals",
       severity: "pending",
+      href: "/notifications?tab=approval",
     });
   }
   if (failedEmails > 0) {
@@ -188,8 +193,9 @@ export async function buildDashboardSnapshot(
       id: "email-failed",
       category: "Email",
       title: `${failedEmails} email delivery failure${failedEmails === 1 ? "" : "s"}`,
-      detail: "Visible under Notifications → Delivery failures",
+      detail: "Open Delivery Failures to retry or inspect",
       severity: "retrying",
+      href: "/notifications?tab=failed",
     });
   }
 

@@ -19,9 +19,15 @@ enum UserRole {
   STAFF
 }
 
+enum ClientType {
+  INDIVIDUAL
+  COMPANY
+}
+
 enum ProjectStatus {
   IN_PROGRESS
   COMPLETED
+  DELIVERED
   ON_HOLD
   CANCELLED
 }
@@ -130,6 +136,7 @@ model User {
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   sessions              Session[]
+  passwordResetTokens   PasswordResetToken[]
   settingsUpdated       Setting[]              @relation("SettingUpdatedBy")
   clientPaymentsCreated ClientPayment[]        @relation("PaymentCreatedBy")
   expensesCreated       Expense[]              @relation("ExpenseCreatedBy")
@@ -156,6 +163,22 @@ model Session {
   @@index([userId])
   @@index([expiresAt])
   @@map("sessions")
+}
+
+/// One-time password reset tokens. Store only SHA-256 hashes of the raw token.
+model PasswordResetToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  tokenHash String    @unique @map("token_hash")
+  expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
+  usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("password_reset_tokens")
 }
 
 model Setting {
@@ -242,20 +265,24 @@ model PaymentMethod {
 // =============================================================================
 
 model Client {
-  id        String   @id @default(uuid()) @db.Uuid
-  name      String
-  email     String?
-  phone     String?
-  company   String?
-  notes     String?
-  isActive  Boolean  @default(true) @map("is_active")
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  id            String     @id @default(uuid()) @db.Uuid
+  name          String
+  email         String?
+  phone         String?
+  clientType    ClientType @default(INDIVIDUAL) @map("client_type")
+  /// Tax Identification Number — company clients only.
+  tinNumber     String?    @map("tin_number")
+  contactPerson String?    @map("contact_person")
+  notes         String?
+  isActive      Boolean    @default(true) @map("is_active")
+  createdAt     DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   projects Project[]
   payments ClientPayment[]
 
   @@index([name])
+  @@index([clientType])
   @@map("clients")
 }
 

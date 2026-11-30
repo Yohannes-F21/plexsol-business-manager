@@ -35,6 +35,7 @@ export type EmailJobItem = {
   sentAt: string | null;
   approvedAt: string | null;
   createdAt: string;
+  updatedAt: string;
   attempts?: EmailDeliveryAttempt[];
   approvedBy?: { id: string; name: string; email: string } | null;
   scheduledEvent?: {
@@ -67,6 +68,13 @@ export const notificationsApi = {
   },
 };
 
+export type EmailJobDraftUpdate = {
+  toEmail?: string;
+  subject?: string;
+  bodyHtml?: string;
+  bodyText?: string | null;
+};
+
 export const emailJobsApi = {
   list(params?: { page?: number; pageSize?: number; status?: string; search?: string }) {
     const search = new URLSearchParams();
@@ -78,6 +86,15 @@ export const emailJobsApi = {
     return apiFetch<ListResponse<EmailJobItem>>(
       `/api/email-jobs${qs ? `?${qs}` : ""}`,
     );
+  },
+  get(id: string) {
+    return apiFetch<{ data: EmailJobItem }>(`/api/email-jobs/${id}`);
+  },
+  updateDraft(id: string, body: EmailJobDraftUpdate) {
+    return apiFetch<{ data: EmailJobItem }>(`/api/email-jobs/${id}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
   },
   approve(id: string) {
     return apiFetch<{ data: EmailJobItem }>(`/api/email-jobs/${id}/approve`, {

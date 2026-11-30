@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   useMutation,
   useQueries,
@@ -11,7 +11,10 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import {
   AlertTriangle,
   CalendarClock,
+  CirclePause,
   FileSignature,
+  Pencil,
+  Play,
   Plus,
   RefreshCw,
   Wallet,
@@ -35,8 +38,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Combobox } from "@/components/ui/combobox";
+import { CurrencySelect } from "@/components/ui/currency-select";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -50,7 +54,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { projectsApi } from "@/features/projects/api";
 import { fetchReport } from "@/features/reports/api";
 import { ApiError } from "@/lib/api";
+import { comboboxField } from "@/lib/combobox-field";
 import { formatDate, formatMoney, labelize, toDateInputValue } from "@/lib/format";
+import { toastError, toastSuccess } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import {
   listBillingCycles,
@@ -136,15 +142,34 @@ function MaintenanceTabs({
   );
 }
 
+function maintenanceTabFromParam(value: string | null): MaintenanceTab {
+  return value === "cycles" ? "cycles" : "agreements";
+}
+
 export function MaintenancePage() {
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState("all");
-  const [cycleStatus, setCycleStatus] = useState("all");
+  const [cycleStatus, setCycleStatus] = useState(
+    () => searchParams.get("cycleStatus") ?? "all",
+  );
   const [page, setPage] = useState(1);
-  const [tab, setTab] = useState<MaintenanceTab>("agreements");
+  const [tab, setTab] = useState<MaintenanceTab>(() =>
+    maintenanceTabFromParam(searchParams.get("tab")),
+  );
   const [formOpen, setFormOpen] = useState(false);
+  const [editing, setEditing] = useState<MaintenanceAgreement | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const nextTab = maintenanceTabFromParam(searchParams.get("tab"));
+    const nextCycleStatus = searchParams.get("cycleStatus") ?? "all";
+    setTab((current) => (current === nextTab ? current : nextTab));
+    setCycleStatus((current) =>
+      current === nextCycleStatus ? current : nextCycleStatus,
+    );
+  }, [searchParams]);
 
   const agreementsQuery = useQuery({
     queryKey: ["maintenance-agreements", { search, status, page }],
@@ -159,11 +184,12 @@ export function MaintenancePage() {
   });
 
   const cyclesQuery = useQuery({
-    queryKey: ["billing-cycles", { page, cycleStatus }],
+    queryKey: ["billing-cycles", { page, cycleStatus, search }],
     queryFn: () =>
       listBillingCycles({
         page,
         pageSize: 20,
+        search: search || undefined,
         status: cycleStatus === "all" ? undefined : cycleStatus,
       }),
     enabled: tab === "cycles",
@@ -213,8 +239,9 @@ export function MaintenancePage() {
   });
 
   const projectsQuery = useQuery({
-    queryKey: ["projects", "options"],
-    queryFn: () => projectsApi.list({ pageSize: 100 }),
+    queryKey: ["projects", "options", "DELIVERED"],
+    queryFn: () =>
+      projectsApi.list({ pageSize: 100, status: "DELIVERED" }),
   });
 
   const form = useForm<MaintenanceAgreementCreateInput>({
@@ -233,10 +260,24 @@ export function MaintenancePage() {
   });
 
   const saveMutation = useMutation({
-    mutationFn: (values: MaintenanceAgreementCreateInput) =>
-      maintenanceAgreementsApi.create(values),
+    mutationFn: async (values: MaintenanceAgreementCreateInput) => {
+      if (editing) {
+        return maintenanceAgreementsApi.update(editing.id, {
+          billingFrequency: values.billingFrequency,
+          amount: values.amount,
+          currencyCode: values.currencyCode,
+          startDate: values.startDate,
+          endDate: values.endDate || null,
+          status: values.status,
+          notes: values.notes,
+        });
+      }
+      return maintenanceAgreementsApi.create(values);
+    },
     onSuccess: async () => {
+      toastSuccess(editing ? "Agreement updated" : "Agreement created");
       setFormOpen(false);
+      setEditing(null);
       await queryClient.invalidateQueries({
         queryKey: ["maintenance-agreements"],
       });
@@ -252,11 +293,50 @@ export function MaintenancePage() {
 
   const generateMutation = useMutation({
     mutationFn: (id: string) => maintenanceAgreementsApi.generateCycles(id),
-    onSuccess: async () => {
+    onSuccess: async (result) => {
+      const created = result.data.createdCount;
+      toastSuccess(
+        created > 0
+          ? "Billing cycles generated"
+          : "No new billing cycles",
+        created > 0
+          ? `${created} cycle${created === 1 ? "" : "s"} created`
+          : "All periods through today already exist",
+      );
       await queryClient.invalidateQueries({
         queryKey: ["maintenance-agreements"],
       });
       await queryClient.invalidateQueries({ queryKey: ["billing-cycles"] });
+    },
+    onError: (error) => {
+      toastError(error);
+    },
+  });
+
+  const statusMutation = useMutation({
+    mutationFn: ({
+      id,
+      status,
+    }: {
+      id: string;
+      status: MaintenanceAgreement["status"];
+    }) => maintenanceAgreementsApi.update(id, { status }),
+    onSuccess: async (_data, variables) => {
+      toastSuccess(
+        variables.status === "PAUSED"
+          ? "Agreement paused"
+          : variables.status === "ACTIVE"
+            ? "Agreement resumed"
+            : "Agreement updated",
+      );
+      await queryClient.invalidateQueries({
+        queryKey: ["maintenance-agreements"],
+      });
+      await queryClient.invalidateQueries({ queryKey: ["billing-cycles"] });
+      await queryClient.invalidateQueries({ queryKey: ["reports"] });
+    },
+    onError: (error) => {
+      toastError(error);
     },
   });
 
@@ -280,6 +360,7 @@ export function MaintenancePage() {
     reportQuery.data?.data?.totals.recurringMaintenanceMonthlyEtb ?? null;
 
   const openCreate = () => {
+    setEditing(null);
     setFormError(null);
     form.reset({
       projectId: projects[0]?.id ?? "",
@@ -291,6 +372,23 @@ export function MaintenancePage() {
       status: "ACTIVE",
       notes: "",
       generateCycles: true,
+    });
+    setFormOpen(true);
+  };
+
+  const openEdit = (agreement: MaintenanceAgreement) => {
+    setEditing(agreement);
+    setFormError(null);
+    form.reset({
+      projectId: agreement.projectId,
+      billingFrequency: agreement.billingFrequency,
+      amount: agreement.amount,
+      currencyCode: agreement.currencyCode,
+      startDate: toDateInputValue(agreement.startDate),
+      endDate: agreement.endDate ? toDateInputValue(agreement.endDate) : null,
+      status: agreement.status,
+      notes: agreement.notes ?? "",
+      generateCycles: false,
     });
     setFormOpen(true);
   };
@@ -346,6 +444,19 @@ export function MaintenancePage() {
         onChange={(next) => {
           setTab(next);
           setPage(1);
+          setSearchParams(
+            (prev) => {
+              const params = new URLSearchParams(prev);
+              if (next === "agreements") {
+                params.delete("tab");
+                params.delete("cycleStatus");
+              } else {
+                params.set("tab", next);
+              }
+              return params;
+            },
+            { replace: true },
+          );
         }}
       />
 
@@ -359,19 +470,21 @@ export function MaintenancePage() {
             }}
             searchPlaceholder="Search project, client, or notes…"
             filters={
-              <Select
+              <Combobox
+                className="w-48"
                 value={status}
-                onChange={(event) => {
-                  setStatus(event.target.value);
+                onChange={(value) => {
+                  setStatus(value);
                   setPage(1);
                 }}
-                className="w-44"
-              >
-                <option value="all">Status: All</option>
-                <option value="ACTIVE">Active</option>
-                <option value="PAUSED">Paused</option>
-                <option value="ENDED">Ended</option>
-              </Select>
+                options={[
+                  { value: "all", label: "Status: All" },
+                  { value: "ACTIVE", label: "Active" },
+                  { value: "PAUSED", label: "Paused" },
+                  { value: "ENDED", label: "Ended" },
+                ]}
+                placeholder="Status"
+              />
             }
           />
 
@@ -413,7 +526,21 @@ export function MaintenancePage() {
                       key={agreement.id}
                       agreement={agreement}
                       generating={generateMutation.isPending}
+                      statusUpdating={statusMutation.isPending}
+                      onEdit={() => openEdit(agreement)}
                       onGenerate={() => generateMutation.mutate(agreement.id)}
+                      onPause={() =>
+                        statusMutation.mutate({
+                          id: agreement.id,
+                          status: "PAUSED",
+                        })
+                      }
+                      onResume={() =>
+                        statusMutation.mutate({
+                          id: agreement.id,
+                          status: "ACTIVE",
+                        })
+                      }
                     />
                   ))}
                 </TableBody>
@@ -433,24 +560,46 @@ export function MaintenancePage() {
         </>
       ) : (
         <>
-          <div className="flex flex-wrap items-center justify-end gap-2">
-            <Select
-              value={cycleStatus}
-              onChange={(event) => {
-                setCycleStatus(event.target.value);
-                setPage(1);
-              }}
-              className="w-48"
-              aria-label="Filter billing cycles by status"
-            >
-              <option value="all">Status: All</option>
-              <option value="PENDING">Pending</option>
-              <option value="PARTIALLY_PAID">Partially paid</option>
-              <option value="PAID">Paid</option>
-              <option value="OVERDUE">Overdue</option>
-              <option value="CANCELLED">Cancelled</option>
-            </Select>
-          </div>
+          <ListToolbar
+            search={search}
+            onSearchChange={(value) => {
+              setSearch(value);
+              setPage(1);
+            }}
+            searchPlaceholder="Search project, client, or notes…"
+            filters={
+              <Combobox
+                className="w-52"
+                value={cycleStatus}
+                onChange={(value) => {
+                  setCycleStatus(value);
+                  setPage(1);
+                  setSearchParams(
+                    (prev) => {
+                      const params = new URLSearchParams(prev);
+                      params.set("tab", "cycles");
+                      if (value === "all") {
+                        params.delete("cycleStatus");
+                      } else {
+                        params.set("cycleStatus", value);
+                      }
+                      return params;
+                    },
+                    { replace: true },
+                  );
+                }}
+                options={[
+                  { value: "all", label: "Status: All" },
+                  { value: "PENDING", label: "Pending" },
+                  { value: "PARTIALLY_PAID", label: "Partially paid" },
+                  { value: "PAID", label: "Paid" },
+                  { value: "OVERDUE", label: "Overdue" },
+                  { value: "CANCELLED", label: "Cancelled" },
+                ]}
+                placeholder="Status"
+              />
+            }
+          />
 
           {cyclesQuery.isLoading ? (
             <div className="flex justify-center py-16">
@@ -459,7 +608,11 @@ export function MaintenancePage() {
           ) : cycles.length === 0 ? (
             <EmptyState
               title="No billing cycles"
-              description="Generate cycles from an active agreement."
+              description={
+                search || cycleStatus !== "all"
+                  ? "No cycles match your search or filters."
+                  : "Active agreements create cycles automatically through today. You can also generate them manually from an agreement."
+              }
             />
           ) : (
             <div className="overflow-hidden rounded-[14px] border border-border bg-card shadow-[var(--shadow-card)]">
@@ -495,12 +648,22 @@ export function MaintenancePage() {
         </>
       )}
 
-      <Dialog open={formOpen} onOpenChange={setFormOpen}>
+      <Dialog
+        open={formOpen}
+        onOpenChange={(open) => {
+          setFormOpen(open);
+          if (!open) setEditing(null);
+        }}
+      >
         <DialogContent className="max-w-xl">
           <DialogHeader>
-            <DialogTitle>New maintenance agreement</DialogTitle>
+            <DialogTitle>
+              {editing ? "Edit maintenance agreement" : "New maintenance agreement"}
+            </DialogTitle>
             <DialogDescription>
-              Activation is explicit. Project delivery never auto-starts billing.
+              {editing
+                ? "Changes apply to future billing periods. Existing paid or partial cycles are not rewritten."
+                : "Only delivered projects can start maintenance. Activation is explicit — delivery itself never auto-starts billing."}
             </DialogDescription>
           </DialogHeader>
           <form
@@ -512,34 +675,55 @@ export function MaintenancePage() {
             noValidate
           >
             <FormField label="Project" htmlFor="projectId">
-              <Select id="projectId" {...form.register("projectId")}>
-                <option value="">Select project</option>
-                {projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-              </Select>
+              {editing ? (
+                <Input
+                  id="projectId"
+                  value={
+                    editing.project
+                      ? `${editing.project.name}${
+                          editing.project.client?.name
+                            ? ` · ${editing.project.client.name}`
+                            : ""
+                        }`
+                      : editing.projectId
+                  }
+                  disabled
+                  readOnly
+                />
+              ) : (
+                <Combobox
+                  id="projectId"
+                  options={projects.map((project) => ({
+                    value: project.id,
+                    label: project.name,
+                    keywords: project.client?.name,
+                  }))}
+                  placeholder="Search delivered projects…"
+                  emptyText="No delivered projects available"
+                  {...comboboxField(form, "projectId")}
+                />
+              )}
             </FormField>
             <div className="grid gap-4 sm:grid-cols-3">
               <FormField label="Amount" htmlFor="amount">
                 <Input id="amount" {...form.register("amount")} />
               </FormField>
               <FormField label="Currency" htmlFor="currencyCode">
-                <Input
+                <CurrencySelect
                   id="currencyCode"
-                  maxLength={3}
-                  {...form.register("currencyCode")}
+                  {...comboboxField(form, "currencyCode")}
                 />
               </FormField>
               <FormField label="Frequency" htmlFor="billingFrequency">
-                <Select
+                <Combobox
                   id="billingFrequency"
-                  {...form.register("billingFrequency")}
-                >
-                  <option value="MONTHLY">Monthly</option>
-                  <option value="YEARLY">Yearly</option>
-                </Select>
+                  options={[
+                    { value: "MONTHLY", label: "Monthly" },
+                    { value: "YEARLY", label: "Yearly" },
+                  ]}
+                  placeholder="Frequency"
+                  {...comboboxField(form, "billingFrequency")}
+                />
               </FormField>
             </div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -554,6 +738,20 @@ export function MaintenancePage() {
                 <Input id="endDate" type="date" {...form.register("endDate")} />
               </FormField>
             </div>
+            {editing ? (
+              <FormField label="Status" htmlFor="status">
+                <Combobox
+                  id="status"
+                  options={[
+                    { value: "ACTIVE", label: "Active" },
+                    { value: "PAUSED", label: "Paused" },
+                    { value: "ENDED", label: "Ended" },
+                  ]}
+                  placeholder="Status"
+                  {...comboboxField(form, "status")}
+                />
+              </FormField>
+            ) : null}
             <FormField label="Notes" htmlFor="notes">
               <Textarea id="notes" {...form.register("notes")} />
             </FormField>
@@ -566,13 +764,16 @@ export function MaintenancePage() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setFormOpen(false)}
+                onClick={() => {
+                  setFormOpen(false);
+                  setEditing(null);
+                }}
               >
                 Cancel
               </Button>
               <Button type="submit" disabled={saveMutation.isPending}>
                 {saveMutation.isPending ? <Spinner className="size-4" /> : null}
-                Create & generate cycles
+                {editing ? "Save changes" : "Create & generate cycles"}
               </Button>
             </div>
           </form>
@@ -584,13 +785,24 @@ export function MaintenancePage() {
 
 function AgreementRow({
   agreement,
+  onEdit,
   onGenerate,
+  onPause,
+  onResume,
   generating,
+  statusUpdating,
 }: {
   agreement: MaintenanceAgreement;
+  onEdit: () => void;
   onGenerate: () => void;
+  onPause: () => void;
+  onResume: () => void;
   generating: boolean;
+  statusUpdating: boolean;
 }) {
+  const name = agreement.project?.name ?? "agreement";
+  const busy = generating || statusUpdating;
+
   return (
     <TableRow>
       <TableCell className="pl-5 md:pl-6">
@@ -624,17 +836,64 @@ function AgreementRow({
         {agreement._count?.billingCycles ?? 0}
       </TableCell>
       <TableCell className="pr-5 text-right md:pr-6">
-        <Button
-          type="button"
-          size="icon"
-          variant="ghost"
-          disabled={agreement.status !== "ACTIVE" || generating}
-          onClick={onGenerate}
-          aria-label={`Generate cycles for ${agreement.project?.name ?? "agreement"}`}
-          title="Generate cycles"
-        >
-          <RefreshCw className="size-5" strokeWidth={1.75} />
-        </Button>
+        <div className="flex justify-end gap-1">
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            disabled={busy || agreement.status === "ENDED"}
+            onClick={onEdit}
+            aria-label={`Edit ${name}`}
+            title={
+              agreement.status === "ENDED"
+                ? "Ended agreements cannot be edited"
+                : "Edit agreement (future cycles only)"
+            }
+          >
+            <Pencil strokeWidth={1.75} />
+          </Button>
+          {agreement.status === "ACTIVE" ? (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={onPause}
+              aria-label={`Pause ${name}`}
+              title="Pause billing (stops new cycles and reminders)"
+            >
+              <CirclePause strokeWidth={1.75} />
+            </Button>
+          ) : null}
+          {agreement.status === "PAUSED" ? (
+            <Button
+              type="button"
+              size="icon-sm"
+              variant="ghost"
+              disabled={busy}
+              onClick={onResume}
+              aria-label={`Resume ${name}`}
+              title="Resume billing (catches up cycles through today)"
+            >
+              <Play strokeWidth={1.75} />
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            size="icon-sm"
+            variant="ghost"
+            disabled={agreement.status !== "ACTIVE" || busy}
+            onClick={onGenerate}
+            aria-label={`Generate cycles for ${name}`}
+            title={
+              agreement.status !== "ACTIVE"
+                ? "Only active agreements can generate cycles"
+                : "Generate missing cycles now (also runs automatically)"
+            }
+          >
+            <RefreshCw strokeWidth={1.75} />
+          </Button>
+        </div>
       </TableCell>
     </TableRow>
   );

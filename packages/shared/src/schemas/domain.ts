@@ -3,6 +3,7 @@ import {
   currencyCodeSchema,
   dateInputSchema,
   moneyStringSchema,
+  optionalDateInputSchema,
   optionalStringSchema,
   paginationSchema,
   uuidSchema,
@@ -11,9 +12,18 @@ import {
 export const projectStatusSchema = z.enum([
   "IN_PROGRESS",
   "COMPLETED",
+  "DELIVERED",
   "ON_HOLD",
   "CANCELLED",
 ]);
+
+export const PROJECT_STATUS_OPTIONS = [
+  { value: "IN_PROGRESS", label: "In progress" },
+  { value: "COMPLETED", label: "Completed" },
+  { value: "DELIVERED", label: "Delivered" },
+  { value: "ON_HOLD", label: "On hold" },
+  { value: "CANCELLED", label: "Cancelled" },
+] as const;
 
 export const subscriptionStatusSchema = z.enum([
   "ACTIVE",
@@ -44,15 +54,53 @@ const slugSchema = z
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Slug must be lowercase kebab-case");
 
 // --- Clients ---
-export const clientCreateSchema = z.object({
+export const clientTypeSchema = z.enum(["INDIVIDUAL", "COMPANY"]);
+
+const clientFieldsSchema = z.object({
   name: z.string().trim().min(1).max(200),
   email: z.string().trim().email().max(255).optional().nullable(),
   phone: z.string().trim().max(50).optional().nullable(),
-  company: z.string().trim().max(200).optional().nullable(),
+  clientType: clientTypeSchema.optional().default("INDIVIDUAL"),
+  tinNumber: z.string().trim().max(50).optional().nullable(),
+  contactPerson: z.string().trim().max(200).optional().nullable(),
   notes: optionalStringSchema,
   isActive: z.boolean().optional().default(true),
 });
-export const clientUpdateSchema = clientCreateSchema.partial();
+
+function refineCompanyClientFields(
+  value: {
+    clientType?: "INDIVIDUAL" | "COMPANY";
+    tinNumber?: string | null;
+    contactPerson?: string | null;
+  },
+  ctx: z.RefinementCtx,
+) {
+  if ((value.clientType ?? "INDIVIDUAL") !== "COMPANY") return;
+  if (!value.tinNumber?.trim()) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["tinNumber"],
+      message: "TIN number is required for company clients",
+    });
+  }
+  if (!value.contactPerson?.trim()) {
+    ctx.addIssue({
+      code: "custom",
+      path: ["contactPerson"],
+      message: "Contact person is required for company clients",
+    });
+  }
+}
+
+export const clientCreateSchema = clientFieldsSchema.superRefine(
+  refineCompanyClientFields,
+);
+export const clientUpdateSchema = clientFieldsSchema
+  .partial()
+  .superRefine((value, ctx) => {
+    if (value.clientType !== "COMPANY") return;
+    refineCompanyClientFields(value, ctx);
+  });
 export const clientListQuerySchema = paginationSchema.extend({
   isActive: z
     .enum(["true", "false"])
@@ -60,6 +108,7 @@ export const clientListQuerySchema = paginationSchema.extend({
     .transform((value) =>
       value === undefined ? undefined : value === "true",
     ),
+  clientType: clientTypeSchema.optional(),
 });
 
 // --- Projects ---
@@ -70,8 +119,8 @@ export const projectCreateSchema = z.object({
   status: projectStatusSchema.optional().default("IN_PROGRESS"),
   agreedPrice: moneyStringSchema,
   currencyCode: currencyCodeSchema.default("ETB"),
-  startDate: dateInputSchema.optional().nullable(),
-  endDate: dateInputSchema.optional().nullable(),
+  startDate: optionalDateInputSchema,
+  endDate: optionalDateInputSchema,
 });
 export const projectUpdateSchema = projectCreateSchema.partial();
 export const projectListQuerySchema = paginationSchema.extend({
@@ -325,8 +374,8 @@ export const maintenanceAgreementUpdateSchema = z.object({
   billingFrequency: billingFrequencySchema.optional(),
   amount: moneyStringSchema.optional(),
   currencyCode: currencyCodeSchema.optional(),
-  startDate: dateInputSchema.optional(),
-  endDate: dateInputSchema.optional().nullable(),
+  startDate: optionalDateInputSchema,
+  endDate: optionalDateInputSchema,
   status: maintenanceAgreementStatusSchema.optional(),
   notes: optionalStringSchema,
 });
@@ -373,6 +422,30 @@ export const emailJobListQuerySchema = paginationSchema.extend({
 export const emailJobRejectSchema = z.object({
   reason: optionalStringSchema,
 });
+
+/** Admin edits to an overdue draft before Approve & Send. */
+export const emailJobUpdateDraftSchema = z
+  .object({
+    toEmail: z.string().trim().email().max(255).optional(),
+    subject: z.string().trim().min(1).max(500).optional(),
+    bodyHtml: z.string().trim().min(1).max(200_000).optional(),
+    bodyText: z.string().trim().max(200_000).optional().nullable(),
+  })
+  .superRefine((value, ctx) => {
+    if (
+      value.toEmail === undefined &&
+      value.subject === undefined &&
+      value.bodyHtml === undefined &&
+      value.bodyText === undefined
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Provide at least one draft field to update",
+      });
+    }
+  });
+
+export type EmailJobUpdateDraftInput = z.infer<typeof emailJobUpdateDraftSchema>;
 
 // --- Reports (Phase 8) ---
 export const reportPresetSchema = z.enum(["month", "year", "custom"]);
@@ -435,4 +508,8 @@ export type ExpenseCreateInput = z.infer<typeof expenseCreateSchema>;
 export type ClientPaymentCreateInput = z.infer<typeof clientPaymentCreateSchema>;
 export type MaintenanceAgreementCreateInput = z.infer<
   typeof maintenanceAgreementCreateSchema
+>;
+/** Input shape for PATCH — keeps fields optional (transforms apply on parse). */
+export type MaintenanceAgreementUpdateInput = z.input<
+  typeof maintenanceAgreementUpdateSchema
 >;

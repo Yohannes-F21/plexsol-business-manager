@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   useMutation,
   useQueries,
@@ -12,6 +13,7 @@ import {
   MailWarning,
   ShieldAlert,
 } from "lucide-react";
+import { FormField } from "@/components/crud/form-field";
 import { PageHeader } from "@/components/crud/page-header";
 import { PaginationBar } from "@/components/crud/pagination-bar";
 import { SummaryCard } from "@/components/crud/summary-card";
@@ -19,7 +21,9 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
+import { Textarea } from "@/components/ui/textarea";
 import {
   Table,
   TableBody,
@@ -31,6 +35,7 @@ import {
 import { useAuth } from "@/hooks/use-auth";
 import { ApiError } from "@/lib/api";
 import { formatDate } from "@/lib/format";
+import { toastError, toastSuccess } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import {
   emailJobsApi,
@@ -173,7 +178,175 @@ function EmailPreview({
   );
 }
 
-function InboxPreview({ item }: { item: NotificationItem | null }) {
+function ApprovalDraftEditor({
+  job,
+  isAdmin,
+  busy,
+  onSave,
+  onApprove,
+  onReject,
+}: {
+  job: EmailJobItem | null;
+  isAdmin: boolean;
+  busy: boolean;
+  onSave: (values: {
+    toEmail: string;
+    subject: string;
+    bodyHtml: string;
+  }) => void;
+  onApprove: () => void;
+  onReject: () => void;
+}) {
+  const [toEmail, setToEmail] = useState("");
+  const [subject, setSubject] = useState("");
+  const [bodyHtml, setBodyHtml] = useState("");
+
+  useEffect(() => {
+    if (!job) return;
+    setToEmail(job.toEmail);
+    setSubject(job.subject);
+    setBodyHtml(job.bodyHtml);
+  }, [job?.id, job?.updatedAt, job?.toEmail, job?.subject, job?.bodyHtml]);
+
+  if (!job) {
+    return (
+      <Card className="h-full">
+        <CardContent className="flex h-full min-h-72 items-center justify-center p-6">
+          <p className="text-sm text-muted-foreground">
+            Select a draft to review and edit.
+          </p>
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const dirty =
+    toEmail !== job.toEmail ||
+    subject !== job.subject ||
+    bodyHtml !== job.bodyHtml;
+
+  if (!isAdmin) {
+    return (
+      <EmailPreview
+        job={job}
+        footer={
+          <p className="text-sm text-muted-foreground">
+            Admin approval required to edit or send this draft.
+          </p>
+        }
+      />
+    );
+  }
+
+  return (
+    <Card className="flex h-full flex-col">
+      <CardHeader className="space-y-2 border-b border-border pb-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <CardTitle className="text-base font-semibold leading-6">
+            Edit draft
+          </CardTitle>
+          <Badge variant="warning">Needs Approval</Badge>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          Review and edit before Approve &amp; Send.
+          {job.scheduledEvent?.type
+            ? ` · ${job.scheduledEvent.type.replaceAll("_", " ")}`
+            : ""}
+        </p>
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col gap-4 p-5 pt-0">
+        <FormField label="To" htmlFor="draft-to">
+          <Input
+            id="draft-to"
+            type="email"
+            value={toEmail}
+            onChange={(event) => setToEmail(event.target.value)}
+            disabled={busy}
+          />
+        </FormField>
+        <FormField label="Subject" htmlFor="draft-subject">
+          <Input
+            id="draft-subject"
+            value={subject}
+            onChange={(event) => setSubject(event.target.value)}
+            disabled={busy}
+          />
+        </FormField>
+        <FormField label="Body (HTML)" htmlFor="draft-body">
+          <Textarea
+            id="draft-body"
+            className="min-h-40 font-mono text-xs"
+            value={bodyHtml}
+            onChange={(event) => setBodyHtml(event.target.value)}
+            disabled={busy}
+          />
+        </FormField>
+        <div>
+          <p className="mb-2 text-sm font-medium text-muted-foreground">
+            Preview
+          </p>
+          <div className="max-h-56 overflow-auto rounded-[14px] border border-border bg-muted/20 p-4">
+            {bodyHtml.trim() ? (
+              <div
+                className="prose prose-sm max-w-none text-foreground [&_a]:text-primary"
+                dangerouslySetInnerHTML={{ __html: bodyHtml }}
+              />
+            ) : (
+              <p className="text-sm text-muted-foreground">Empty body</p>
+            )}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy || !dirty}
+            onClick={() =>
+              onSave({
+                toEmail: toEmail.trim(),
+                subject: subject.trim(),
+                bodyHtml,
+              })
+            }
+          >
+            Save draft
+          </Button>
+          <Button
+            type="button"
+            disabled={busy || dirty}
+            title={dirty ? "Save the draft before approving" : undefined}
+            onClick={onApprove}
+          >
+            Approve & Send
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={busy}
+            onClick={onReject}
+          >
+            Reject
+          </Button>
+        </div>
+        {dirty ? (
+          <p className="text-xs text-muted-foreground">
+            Save your edits before Approve &amp; Send.
+          </p>
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
+
+function InboxPreview({
+  item,
+  onReviewDraft,
+  reviewing,
+}: {
+  item: NotificationItem | null;
+  onReviewDraft?: (item: NotificationItem) => void;
+  reviewing?: boolean;
+}) {
   if (!item) {
     return (
       <Card className="h-full">
@@ -185,6 +358,11 @@ function InboxPreview({ item }: { item: NotificationItem | null }) {
       </Card>
     );
   }
+
+  const canReview =
+    item.entityType === "EmailJob" &&
+    Boolean(item.entityId) &&
+    typeof onReviewDraft === "function";
 
   return (
     <Card className="h-full">
@@ -202,24 +380,49 @@ function InboxPreview({ item }: { item: NotificationItem | null }) {
           {item.type ? ` · ${item.type.replaceAll("_", " ")}` : ""}
         </p>
       </CardHeader>
-      <CardContent className="p-5 pt-0">
+      <CardContent className="space-y-4 p-5 pt-0">
         <p className="whitespace-pre-wrap text-sm leading-6 text-foreground">
           {item.body}
         </p>
+        {canReview ? (
+          <Button
+            type="button"
+            disabled={reviewing}
+            onClick={() => onReviewDraft?.(item)}
+          >
+            {reviewing ? <Spinner className="size-4" /> : null}
+            Review draft
+          </Button>
+        ) : null}
       </CardContent>
     </Card>
   );
 }
 
+function tabFromSearchParam(value: string | null): Tab {
+  if (value === "approval" || value === "failed" || value === "inbox") {
+    return value;
+  }
+  return "inbox";
+}
+
 export function NotificationsPage() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const [tab, setTab] = useState<Tab>("inbox");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [tab, setTab] = useState<Tab>(() =>
+    tabFromSearchParam(searchParams.get("tab")),
+  );
   const [page, setPage] = useState(1);
   const [actionError, setActionError] = useState<string | null>(null);
   const [selectedInboxId, setSelectedInboxId] = useState<string | null>(null);
   const [selectedJobId, setSelectedJobId] = useState<string | null>(null);
   const isAdmin = user?.role === "ADMIN";
+
+  useEffect(() => {
+    const next = tabFromSearchParam(searchParams.get("tab"));
+    setTab((current) => (current === next ? current : next));
+  }, [searchParams]);
 
   const countQueries = useQueries({
     queries: [
@@ -279,20 +482,54 @@ export function NotificationsPage() {
   const markRead = useMutation({
     mutationFn: (id: string) => notificationsApi.markRead(id),
     onSuccess: () => {
+      toastSuccess("Notification marked read");
       void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    },
+    onError: (error) => {
+      toastError(error);
     },
   });
 
   const markAllRead = useMutation({
     mutationFn: () => notificationsApi.markAllRead(),
     onSuccess: () => {
+      toastSuccess("All notifications marked read");
       void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    },
+    onError: (error) => {
+      toastError(error);
+    },
+  });
+
+  const saveDraft = useMutation({
+    mutationFn: (input: {
+      id: string;
+      toEmail: string;
+      subject: string;
+      bodyHtml: string;
+    }) =>
+      emailJobsApi.updateDraft(input.id, {
+        toEmail: input.toEmail,
+        subject: input.subject,
+        bodyHtml: input.bodyHtml,
+      }),
+    onSuccess: async () => {
+      toastSuccess("Draft saved");
+      setActionError(null);
+      await queryClient.invalidateQueries({ queryKey: ["email-jobs"] });
+    },
+    onError: (error) => {
+      setActionError(
+        error instanceof ApiError ? error.message : "Unable to save draft",
+      );
+      toastError(error);
     },
   });
 
   const approve = useMutation({
     mutationFn: (id: string) => emailJobsApi.approve(id),
     onSuccess: () => {
+      toastSuccess("Email approved");
       setActionError(null);
       setSelectedJobId(null);
       void queryClient.invalidateQueries({ queryKey: ["email-jobs"] });
@@ -302,20 +539,73 @@ export function NotificationsPage() {
       setActionError(
         error instanceof ApiError ? error.message : "Approval failed",
       );
+      toastError(error);
     },
   });
 
   const reject = useMutation({
     mutationFn: (id: string) => emailJobsApi.reject(id),
     onSuccess: () => {
+      toastSuccess("Email rejected");
       setActionError(null);
       setSelectedJobId(null);
       void queryClient.invalidateQueries({ queryKey: ["email-jobs"] });
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
     },
     onError: (error) => {
       setActionError(
         error instanceof ApiError ? error.message : "Reject failed",
       );
+      toastError(error);
+    },
+  });
+
+  const openDraftFromInbox = useMutation({
+    mutationFn: async (item: NotificationItem) => {
+      if (!item.entityId) {
+        throw new Error("This notification is not linked to an email draft");
+      }
+      const response = await emailJobsApi.get(item.entityId);
+      return { item, job: response.data };
+    },
+    onSuccess: ({ item, job }) => {
+      if (!item.isRead) {
+        markRead.mutate(item.id);
+      }
+      if (job.status === "AWAITING_APPROVAL") {
+        setSelectedJobId(job.id);
+        setPage(1);
+        setTab("approval");
+        setSearchParams(
+          (prev) => {
+            const params = new URLSearchParams(prev);
+            params.set("tab", "approval");
+            return params;
+          },
+          { replace: true },
+        );
+        toastSuccess("Opened draft for review");
+        return;
+      }
+      toastSuccess(
+        "Draft no longer awaiting approval",
+        `Current status: ${job.status.replaceAll("_", " ")}`,
+      );
+    },
+    onError: (error, item) => {
+      toastError(
+        error instanceof ApiError && error.status === 404
+          ? "This draft is no longer available — the alert is leftover from an earlier run"
+          : error,
+      );
+      if (
+        error instanceof ApiError &&
+        error.status === 404 &&
+        item &&
+        !item.isRead
+      ) {
+        markRead.mutate(item.id);
+      }
     },
   });
 
@@ -388,6 +678,18 @@ export function NotificationsPage() {
     setActionError(null);
     setSelectedInboxId(null);
     setSelectedJobId(null);
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        if (next === "inbox") {
+          params.delete("tab");
+        } else {
+          params.set("tab", next);
+        }
+        return params;
+      },
+      { replace: true },
+    );
   };
 
   return (
@@ -528,7 +830,11 @@ export function NotificationsPage() {
                 </div>
               ) : null}
             </div>
-            <InboxPreview item={selectedInbox} />
+            <InboxPreview
+              item={selectedInbox}
+              reviewing={openDraftFromInbox.isPending}
+              onReviewDraft={(item) => openDraftFromInbox.mutate(item)}
+            />
           </div>
         )
       ) : null}
@@ -607,35 +913,24 @@ export function NotificationsPage() {
               ) : null}
             </div>
 
-            <EmailPreview
+            <ApprovalDraftEditor
               job={selectedApproval}
-              footer={
-                selectedApproval ? (
-                  isAdmin ? (
-                    <>
-                      <Button
-                        type="button"
-                        disabled={approve.isPending || reject.isPending}
-                        onClick={() => approve.mutate(selectedApproval.id)}
-                      >
-                        Approve & Send
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={approve.isPending || reject.isPending}
-                        onClick={() => reject.mutate(selectedApproval.id)}
-                      >
-                        Reject
-                      </Button>
-                    </>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">
-                      Admin approval required
-                    </p>
-                  )
-                ) : null
+              isAdmin={isAdmin}
+              busy={
+                saveDraft.isPending || approve.isPending || reject.isPending
               }
+              onSave={(values) => {
+                if (!selectedApproval) return;
+                saveDraft.mutate({ id: selectedApproval.id, ...values });
+              }}
+              onApprove={() => {
+                if (!selectedApproval) return;
+                approve.mutate(selectedApproval.id);
+              }}
+              onReject={() => {
+                if (!selectedApproval) return;
+                reject.mutate(selectedApproval.id);
+              }}
             />
           </div>
         )

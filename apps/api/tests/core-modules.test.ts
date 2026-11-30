@@ -113,7 +113,9 @@ describe("core business modules API", () => {
     const create = await agent.post("/api/clients").send({
       name: `Client ${suffix}`,
       email: `client-${suffix}@example.com`,
-      company: "Test Co",
+      clientType: "COMPANY",
+      tinNumber: "0001234567",
+      contactPerson: "Ada Lovelace",
       isActive: true,
     });
     expect(create.status).toBe(201);

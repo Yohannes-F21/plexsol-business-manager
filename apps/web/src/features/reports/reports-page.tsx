@@ -23,9 +23,9 @@ import { SummaryCard } from "@/components/crud/summary-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Combobox } from "@/components/ui/combobox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -119,18 +119,19 @@ export function ReportsPage() {
         aria-label="Report period filters"
         className="flex flex-col gap-3 rounded-[14px] border border-border bg-card p-4 shadow-[var(--shadow-card)] sm:flex-row sm:flex-wrap sm:items-end"
       >
-        <label className="space-y-1.5 text-sm">
+        <label htmlFor="report-period" className="space-y-1.5 text-sm">
           <span className="font-medium text-muted-foreground">Period type</span>
-          <Select
+          <Combobox
+            id="report-period"
             value={preset}
-            onChange={(event) => setPreset(event.target.value as ReportPreset)}
-            aria-label="Period type"
+            onChange={(value) => setPreset(value as ReportPreset)}
             className="w-full sm:w-44"
-          >
-            <option value="month">Monthly</option>
-            <option value="year">Yearly</option>
-            <option value="custom">Custom range</option>
-          </Select>
+            options={[
+              { value: "month", label: "Monthly" },
+              { value: "year", label: "Yearly" },
+              { value: "custom", label: "Custom range" },
+            ]}
+          />
         </label>
 
         {preset === "month" ? (

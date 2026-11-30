@@ -153,15 +153,22 @@ Seed refuses to run in `production` unless `ALLOW_DB_SEED=true`. It does **not**
 
 - Argon2id passwords, PostgreSQL sessions, httpOnly cookie `plexsol_session`
 - Login rate limiting (default 5 / 15 min per IP+email)
+- Forgot password: `/forgot-password` emails a one-hour one-time link; `/reset-password` sets a new password and revokes sessions (`APP_WEB_URL` builds the email link)
 - Protected API routes under `/api/secure/*` and `/api/auth/me`
 
 ```bash
 pnpm db:seed          # writes Argon2id admin hash (SEED_ADMIN_PASSWORD)
+pnpm --filter @plexsol/database create-admin -- --email=ops@example.com --name="Ops Admin" --password="YourSecurePass1"
 pnpm dev:api
 pnpm dev:web
 pnpm test:api         # auth integration tests
-# Sign in: admin@plexsol.com / value of SEED_ADMIN_PASSWORD
+# Sign in: plexsoltechnologies@gmail.com (or create-admin email) / SEED_ADMIN_PASSWORD
+# There is no public self-signup — use create-admin (or seed) to add users
 ```
+
+Subscription reminder emails are sent to `plexsoltechnologies@gmail.com` and every active admin user email.
+
+USD→ETB rates are synced from the Commercial Bank of Ethiopia public API (transactional **selling**), kept for 30 days by the worker, and selectable (or overridden manually) on renewals, expenses, and payments.
 
 ## Phase status
 

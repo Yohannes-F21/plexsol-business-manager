@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { loginSchema, type LoginInput } from "@plexsol/shared";
@@ -27,7 +27,7 @@ export function LoginPage() {
   const form = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
     defaultValues: {
-      email: "admin@plexsol.com",
+      email: "plexsoltechnologies@gmail.com",
       password: "",
     },
   });
@@ -66,7 +66,7 @@ export function LoginPage() {
   return (
     <div className="grid min-h-screen lg:grid-cols-2">
       <div className="relative hidden overflow-hidden bg-[#0B0B0B] lg:flex lg:flex-col lg:justify-between lg:p-10">
-        <PlexsolLogo variant="official" className="h-14" />
+        <PlexsolLogo variant="official" className="h-16 w-auto" />
         <div className="max-w-md space-y-3 text-white">
           <h1 className="text-[32px] font-bold leading-10 tracking-tight">
             Plexsol Business Manager
@@ -87,7 +87,7 @@ export function LoginPage() {
         <Card className="w-full max-w-md border-border">
           <CardHeader className="space-y-4">
             <div className="lg:hidden">
-              <PlexsolLogo variant="light" />
+              <PlexsolLogo variant="light" className="h-12 w-auto" />
             </div>
             <div>
               <CardTitle>Sign in</CardTitle>
@@ -114,7 +114,15 @@ export function LoginPage() {
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="password">Password</Label>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="password">Password</Label>
+                  <Link
+                    to="/forgot-password"
+                    className="text-xs font-medium text-primary hover:underline"
+                  >
+                    Forgot password?
+                  </Link>
+                </div>
                 <Input
                   id="password"
                   type="password"

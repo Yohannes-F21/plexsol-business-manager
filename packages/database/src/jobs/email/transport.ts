@@ -79,6 +79,9 @@ export function createSmtpEmailTransport(
           host: config.host,
           port: config.port,
           secure: config.secure ?? config.port === 465,
+          connectionTimeout: 20_000,
+          greetingTimeout: 20_000,
+          socketTimeout: 30_000,
           auth:
             config.user && config.password
               ? { user: config.user, pass: config.password }

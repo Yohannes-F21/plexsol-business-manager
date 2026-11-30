@@ -29,9 +29,22 @@ async function maxAttempts(db: Db): Promise<number> {
     : DEFAULT_EMAIL_MAX_ATTEMPTS;
 }
 
+function recipientsFor(
+  eligibility: Extract<
+    Awaited<ReturnType<typeof revalidateScheduledEvent>>,
+    { ok: true }
+  >,
+): string[] {
+  if (eligibility.toEmails && eligibility.toEmails.length > 0) {
+    return eligibility.toEmails;
+  }
+  return [eligibility.toEmail];
+}
+
 /**
- * Process a claimed scheduled event: revalidate, then create an email job.
+ * Process a claimed scheduled event: revalidate, then create email job(s).
  * Overdue emails are created as AWAITING_APPROVAL and never sent automatically.
+ * Subscription reminders fan out to the default ops inbox + every active admin.
  */
 export async function processScheduledEvent(
   db: Db,
@@ -87,22 +100,73 @@ export async function processScheduledEvent(
   const requiresApproval =
     event.requiresApproval || event.type === "OVERDUE_PAYMENT_EMAIL";
   const emailStatus = requiresApproval ? "AWAITING_APPROVAL" : "PENDING";
-  const idempotencyKey = `email:${event.idempotencyKey ?? event.id}`;
+  const recipients = recipientsFor(eligibility);
+  const attempts = await maxAttempts(db);
+  const baseKey = event.idempotencyKey ?? event.id;
+
+  const createdJobIds: string[] = [];
+  let duplicateHits = 0;
 
   try {
-    const job = await db.emailJob.create({
-      data: {
-        templateId: template.id,
-        scheduledEventId: event.id,
-        toEmail: eligibility.toEmail,
-        subject,
-        bodyHtml,
-        bodyText,
-        status: emailStatus,
-        maxAttempts: await maxAttempts(db),
-        idempotencyKey,
-      },
-    });
+    for (const toEmail of recipients) {
+      const idempotencyKey =
+        recipients.length > 1
+          ? `email:${baseKey}:${toEmail}`
+          : `email:${baseKey}`;
+      try {
+        const job = await db.emailJob.create({
+          data: {
+            templateId: template.id,
+            scheduledEventId: event.id,
+            toEmail,
+            subject,
+            bodyHtml,
+            bodyText,
+            status: emailStatus,
+            maxAttempts: attempts,
+            idempotencyKey,
+          },
+        });
+        createdJobIds.push(job.id);
+
+        if (requiresApproval) {
+          await createNotificationForAdmins(db, {
+            type: "ACTION_REQUIRED",
+            title: "Overdue email awaiting approval",
+            body: `${eligibility.vars.project_name ?? "A client"} has an overdue payment email draft ready for review.`,
+            entityType: "EmailJob",
+            entityId: job.id,
+          });
+        }
+      } catch (error) {
+        if (
+          error instanceof Prisma.PrismaClientKnownRequestError &&
+          error.code === "P2002"
+        ) {
+          duplicateHits += 1;
+          continue;
+        }
+        throw error;
+      }
+    }
+
+    if (createdJobIds.length === 0 && duplicateHits > 0) {
+      await db.scheduledEvent.update({
+        where: { id: event.id },
+        data: {
+          status: "COMPLETED",
+          claimedBy: null,
+          claimedAt: null,
+          leaseExpiresAt: null,
+          lastError: "Email job already existed (idempotent)",
+        },
+      });
+      return;
+    }
+
+    if (createdJobIds.length === 0) {
+      throw new Error("No email jobs were created for eligible recipients");
+    }
 
     await db.scheduledEvent.update({
       where: { id: event.id },
@@ -111,6 +175,7 @@ export async function processScheduledEvent(
         claimedBy: null,
         claimedAt: null,
         leaseExpiresAt: null,
+        lastError: null,
       },
     });
 
@@ -119,19 +184,13 @@ export async function processScheduledEvent(
       jobKind: "ScheduledEvent",
       jobId: event.id,
       action: requiresApproval ? "DRAFT_EMAIL_CREATED" : "EMAIL_ENQUEUED",
-      message: `Created email job ${job.id}`,
-      detail: { emailJobId: job.id, status: emailStatus },
+      message: `Created ${createdJobIds.length} email job(s)`,
+      detail: {
+        emailJobIds: createdJobIds,
+        recipients,
+        status: emailStatus,
+      },
     });
-
-    if (requiresApproval) {
-      await createNotificationForAdmins(db, {
-        type: "ACTION_REQUIRED",
-        title: "Overdue email awaiting approval",
-        body: `${eligibility.vars.project_name ?? "A client"} has an overdue payment email draft ready for review.`,
-        entityType: "EmailJob",
-        entityId: job.id,
-      });
-    }
   } catch (error) {
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
@@ -151,13 +210,13 @@ export async function processScheduledEvent(
     }
 
     const message = error instanceof Error ? error.message : "Process failed";
-    const attempts = event.attemptCount + 1;
-    const failed = attempts >= event.maxAttempts;
+    const nextAttempts = event.attemptCount + 1;
+    const failed = nextAttempts >= event.maxAttempts;
     await db.scheduledEvent.update({
       where: { id: event.id },
       data: {
         status: failed ? "FAILED" : "PENDING",
-        attemptCount: attempts,
+        attemptCount: nextAttempts,
         lastError: message,
         claimedBy: null,
         claimedAt: null,

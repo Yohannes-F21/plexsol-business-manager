@@ -1,4 +1,7 @@
-import type { MaintenanceAgreementCreateInput } from "@plexsol/shared";
+import type {
+  MaintenanceAgreementCreateInput,
+  MaintenanceAgreementUpdateInput,
+} from "@plexsol/shared";
 import { apiFetch } from "@/lib/api";
 import { createCrudApi, type ItemResponse, type ListResponse } from "@/lib/crud-api";
 
@@ -35,9 +38,11 @@ export type BillingCycle = {
 };
 
 export const maintenanceAgreementsApi = {
-  ...createCrudApi<MaintenanceAgreement, MaintenanceAgreementCreateInput>(
-    "/api/maintenance/agreements",
-  ),
+  ...createCrudApi<
+    MaintenanceAgreement,
+    MaintenanceAgreementCreateInput,
+    MaintenanceAgreementUpdateInput
+  >("/api/maintenance/agreements"),
   generateCycles(id: string, asOf?: string) {
     return apiFetch<
       ItemResponse<{
@@ -56,6 +61,7 @@ export function listBillingCycles(params?: {
   clientId?: string;
   maintenanceAgreementId?: string;
   status?: string;
+  search?: string;
   page?: number;
   pageSize?: number;
 }) {
@@ -65,6 +71,7 @@ export function listBillingCycles(params?: {
     search.set("maintenanceAgreementId", params.maintenanceAgreementId);
   }
   if (params?.status) search.set("status", params.status);
+  if (params?.search) search.set("search", params.search);
   if (params?.page) search.set("page", String(params.page));
   if (params?.pageSize) search.set("pageSize", String(params.pageSize));
   const qs = search.toString();

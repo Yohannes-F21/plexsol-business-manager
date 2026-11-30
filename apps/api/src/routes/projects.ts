@@ -1,5 +1,11 @@
 import { Router } from "express";
-import { prisma, type Prisma } from "@plexsol/database";
+import {
+  getProjectAllocatedTotals,
+  money,
+  prisma,
+  projectRemainingBalance,
+  type Prisma,
+} from "@plexsol/database";
 import {
   projectCreateSchema,
   projectListQuerySchema,
@@ -17,6 +23,26 @@ import {
 import { serializeProject } from "../lib/serialize.js";
 import { requireBusinessAccess } from "../lib/roles.js";
 import { createRequireAuth } from "../middleware/auth.js";
+
+async function withProjectBalances<T extends { id: string; agreedPrice: unknown }>(
+  projects: T[],
+) {
+  const allocatedByProject = await getProjectAllocatedTotals(
+    prisma,
+    projects.map((project) => project.id),
+  );
+  return projects.map((project) => {
+    const allocated = allocatedByProject.get(project.id) ?? money(0);
+    return {
+      ...project,
+      amountAllocated: allocated.toString(),
+      remainingBalance: projectRemainingBalance(
+        project.agreedPrice as string,
+        allocated,
+      ).toString(),
+    };
+  });
+}
 
 export function createProjectsRouter(env: ApiEnv): Router {
   const router = Router();
@@ -52,8 +78,11 @@ export function createProjectsRouter(env: ApiEnv): Router {
         }),
       ]);
 
+      const withBalances = await withProjectBalances(items);
       res.json({
-        data: items.map((item) => serializeProject(item as unknown as Record<string, unknown>)),
+        data: withBalances.map((item) =>
+          serializeProject(item as unknown as Record<string, unknown>),
+        ),
         meta: { total, page: query.page, pageSize: query.pageSize },
       });
     }),
@@ -71,8 +100,9 @@ export function createProjectsRouter(env: ApiEnv): Router {
         },
       });
       if (!project) throw new HttpError("Project not found", 404, "not_found");
+      const [withBalance] = await withProjectBalances([project]);
       res.json({
-        data: serializeProject(project as unknown as Record<string, unknown>),
+        data: serializeProject(withBalance as unknown as Record<string, unknown>),
       });
     }),
   );
@@ -98,8 +128,9 @@ export function createProjectsRouter(env: ApiEnv): Router {
         include: { client: true },
       });
 
+      const [withBalance] = await withProjectBalances([project]);
       res.status(201).json({
-        data: serializeProject(project as unknown as Record<string, unknown>),
+        data: serializeProject(withBalance as unknown as Record<string, unknown>),
       });
     }),
   );
@@ -134,8 +165,9 @@ export function createProjectsRouter(env: ApiEnv): Router {
         include: { client: true },
       });
 
+      const [withBalance] = await withProjectBalances([project]);
       res.json({
-        data: serializeProject(project as unknown as Record<string, unknown>),
+        data: serializeProject(withBalance as unknown as Record<string, unknown>),
       });
     }),
   );

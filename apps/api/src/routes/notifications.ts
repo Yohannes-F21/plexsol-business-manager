@@ -1,5 +1,8 @@
 import { Router } from "express";
-import { prisma } from "@plexsol/database";
+import {
+  prisma,
+  purgeStaleEmailApprovalNotifications,
+} from "@plexsol/database";
 import {
   notificationListQuerySchema,
   type ApiEnv,
@@ -23,6 +26,10 @@ export function createNotificationsRouter(env: ApiEnv): Router {
     asyncHandler(async (req, res) => {
       const query = parseQuery(notificationListQuerySchema, req.query);
       const userId = req.user!.id;
+
+      // Clear leftover "awaiting approval" alerts when the draft is gone.
+      await purgeStaleEmailApprovalNotifications(prisma, { userId });
+
       const where = {
         OR: [{ userId }, { userId: null }],
         ...(query.isRead === undefined ? {} : { isRead: query.isRead }),

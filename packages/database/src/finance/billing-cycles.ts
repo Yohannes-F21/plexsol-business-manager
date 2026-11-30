@@ -26,6 +26,12 @@ export type GenerateBillingCyclesResult = {
   skipped: number;
 };
 
+export type GenerateActiveAgreementsResult = {
+  agreementsProcessed: number;
+  createdCount: number;
+  skippedCount: number;
+};
+
 function monthsPerPeriod(frequency: MaintenanceAgreement["billingFrequency"]): number {
   return frequency === "YEARLY" ? 12 : 1;
 }
@@ -150,4 +156,73 @@ export async function generateBillingCycles(
     return db.$transaction((tx) => run(tx), { timeout: 60_000 });
   }
   return run(db);
+}
+
+export type SyncFutureUnpaidCyclesResult = {
+  updatedCount: number;
+};
+
+/**
+ * Option 3: when agreement commercial terms change, update only unpaid
+ * future/current PENDING cycles (no allocations). Historical paid/partial
+ * cycles stay frozen.
+ */
+export async function syncFutureUnpaidCyclesFromAgreement(
+  db: Db,
+  input: { agreementId: string; asOf?: Date },
+): Promise<SyncFutureUnpaidCyclesResult> {
+  const agreement = await db.maintenanceAgreement.findUniqueOrThrow({
+    where: { id: input.agreementId },
+  });
+  const asOf = startOfUtcDay(input.asOf ?? new Date());
+
+  const result = await db.maintenanceBillingCycle.updateMany({
+    where: {
+      maintenanceAgreementId: agreement.id,
+      status: "PENDING",
+      amountAllocated: 0,
+      periodStart: { gte: asOf },
+    },
+    data: {
+      amount: agreement.amount,
+      currencyCode: agreement.currencyCode,
+    },
+  });
+
+  return { updatedCount: result.count };
+}
+
+/**
+ * Continues billing for every ACTIVE agreement through `asOf` (default: today).
+ * PAUSED / ENDED agreements are skipped. Idempotent per agreement.
+ */
+export async function generateCyclesForActiveAgreements(
+  db: Db,
+  input?: { asOf?: Date; actorUserId?: string },
+): Promise<GenerateActiveAgreementsResult> {
+  const asOf = input?.asOf ?? new Date();
+  const agreements = await db.maintenanceAgreement.findMany({
+    where: { status: "ACTIVE" },
+    select: { id: true },
+    orderBy: { createdAt: "asc" },
+  });
+
+  let createdCount = 0;
+  let skippedCount = 0;
+
+  for (const agreement of agreements) {
+    const result = await generateBillingCycles(db, {
+      agreementId: agreement.id,
+      asOf,
+      actorUserId: input?.actorUserId,
+    });
+    createdCount += result.created.length;
+    skippedCount += result.skipped;
+  }
+
+  return {
+    agreementsProcessed: agreements.length,
+    createdCount,
+    skippedCount,
+  };
 }

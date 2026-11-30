@@ -102,6 +102,15 @@ describe("reports, dashboard, notifications API", () => {
       },
     });
 
+    const edited = await agent.patch(`/api/email-jobs/${draft.id}`).send({
+      subject: `Edited draft ${suffix}`,
+      bodyHtml: "<p>edited draft</p>",
+    });
+    expect(edited.status).toBe(200);
+    expect(edited.body.data.subject).toBe(`Edited draft ${suffix}`);
+    expect(edited.body.data.bodyHtml).toContain("edited draft");
+    expect(edited.body.data.bodyText).toContain("edited draft");
+
     const approve = await agent.post(`/api/email-jobs/${draft.id}/approve`);
     expect(approve.status).toBe(200);
     expect(approve.body.data.status).toBe("APPROVED");

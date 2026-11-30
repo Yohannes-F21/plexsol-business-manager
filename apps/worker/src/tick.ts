@@ -24,6 +24,8 @@ export async function runWorkerTick(env: WorkerEnv): Promise<void> {
 
   console.log(
     `[worker] tick complete recovered=${result.recoveredEvents}/${result.recoveredEmails} ` +
+      `cycles=${result.generatedCycles}/${result.agreementsProcessed} ` +
+      `cbe=+${result.cbeRatesUpserted}/-${result.cbeRatesPruned} ` +
       `scheduled=${result.scheduledSubscription}/${result.scheduledMaintenanceDue}/${result.scheduledOverdue} ` +
       `processed=${result.processedEvents}/${result.processedEmails}`,
   );

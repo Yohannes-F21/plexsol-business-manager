@@ -6,6 +6,8 @@ import {
   PrismaClient,
   addMonthsClamped,
   generateBillingCycles,
+  generateCyclesForActiveAgreements,
+  syncFutureUnpaidCyclesFromAgreement,
   utcDateOnly,
   utcParts,
 } from "../src/index.js";
@@ -24,6 +26,7 @@ describe("billing cycle generation", () => {
   let projectId = "";
   let agreementId = "";
   let monthEndAgreementId = "";
+  let pausedAgreementId = "";
 
   beforeAll(async () => {
     if (!process.env.DATABASE_URL) {
@@ -86,16 +89,40 @@ describe("billing cycle generation", () => {
       },
     });
     monthEndAgreementId = monthEnd.id;
+
+    const project3 = await prisma.project.create({
+      data: {
+        clientId,
+        name: `BC Paused ${suffix}`,
+        agreedPrice: "2000.0000",
+        currencyCode: "ETB",
+      },
+    });
+    const paused = await prisma.maintenanceAgreement.create({
+      data: {
+        projectId: project3.id,
+        billingFrequency: "MONTHLY",
+        amount: "750.0000",
+        currencyCode: "ETB",
+        startDate: utcDateOnly(2026, 1, 1),
+        status: "PAUSED",
+      },
+    });
+    pausedAgreementId = paused.id;
   }, 60_000);
 
   afterAll(async () => {
     await prisma.maintenanceBillingCycle.deleteMany({
       where: {
-        maintenanceAgreementId: { in: [agreementId, monthEndAgreementId] },
+        maintenanceAgreementId: {
+          in: [agreementId, monthEndAgreementId, pausedAgreementId],
+        },
       },
     });
     await prisma.maintenanceAgreement.deleteMany({
-      where: { id: { in: [agreementId, monthEndAgreementId] } },
+      where: {
+        id: { in: [agreementId, monthEndAgreementId, pausedAgreementId] },
+      },
     });
     await prisma.project.deleteMany({ where: { clientId } });
     await prisma.client.deleteMany({ where: { id: clientId } });
@@ -183,5 +210,95 @@ describe("billing cycle generation", () => {
       month: 2,
       day: 28,
     });
+  });
+
+  it("auto-generates only ACTIVE agreements through asOf and skips PAUSED", async () => {
+    const beforeActive = await prisma.maintenanceBillingCycle.count({
+      where: { maintenanceAgreementId: agreementId },
+    });
+    const beforePaused = await prisma.maintenanceBillingCycle.count({
+      where: { maintenanceAgreementId: pausedAgreementId },
+    });
+
+    await generateCyclesForActiveAgreements(prisma, {
+      asOf: utcDateOnly(2026, 5, 1),
+    });
+
+    const afterActive = await prisma.maintenanceBillingCycle.count({
+      where: { maintenanceAgreementId: agreementId },
+    });
+    const afterPaused = await prisma.maintenanceBillingCycle.count({
+      where: { maintenanceAgreementId: pausedAgreementId },
+    });
+
+    // Jan–May for the ACTIVE agreement (earlier test already created Jan–Apr).
+    expect(afterActive).toBeGreaterThan(beforeActive);
+    expect(afterActive).toBe(5);
+    expect(afterPaused).toBe(beforePaused);
+
+    await expect(
+      generateBillingCycles(prisma, {
+        agreementId: pausedAgreementId,
+        asOf: utcDateOnly(2026, 5, 1),
+      }),
+    ).rejects.toThrow(/ACTIVE/i);
+  });
+
+  it("syncs amount only on unpaid future PENDING cycles", async () => {
+    await prisma.maintenanceAgreement.update({
+      where: { id: agreementId },
+      data: { amount: "1500.0000" },
+    });
+
+    // Past unpaid cycle should stay at old amount.
+    await prisma.maintenanceBillingCycle.updateMany({
+      where: {
+        maintenanceAgreementId: agreementId,
+        periodStart: utcDateOnly(2026, 1, 1),
+      },
+      data: { amount: "1000.0000", status: "PENDING", amountAllocated: 0 },
+    });
+
+    // Mark a mid cycle as paid so it stays frozen.
+    await prisma.maintenanceBillingCycle.updateMany({
+      where: {
+        maintenanceAgreementId: agreementId,
+        periodStart: utcDateOnly(2026, 3, 1),
+      },
+      data: {
+        amount: "1000.0000",
+        status: "PAID",
+        amountAllocated: "1000.0000",
+      },
+    });
+
+    const synced = await syncFutureUnpaidCyclesFromAgreement(prisma, {
+      agreementId,
+      asOf: utcDateOnly(2026, 4, 1),
+    });
+    expect(synced.updatedCount).toBeGreaterThan(0);
+
+    const jan = await prisma.maintenanceBillingCycle.findFirstOrThrow({
+      where: {
+        maintenanceAgreementId: agreementId,
+        periodStart: utcDateOnly(2026, 1, 1),
+      },
+    });
+    const mar = await prisma.maintenanceBillingCycle.findFirstOrThrow({
+      where: {
+        maintenanceAgreementId: agreementId,
+        periodStart: utcDateOnly(2026, 3, 1),
+      },
+    });
+    const may = await prisma.maintenanceBillingCycle.findFirstOrThrow({
+      where: {
+        maintenanceAgreementId: agreementId,
+        periodStart: utcDateOnly(2026, 5, 1),
+      },
+    });
+
+    expect(jan.amount.toString()).toBe("1000");
+    expect(mar.amount.toString()).toBe("1000");
+    expect(may.amount.toString()).toBe("1500");
   });
 });

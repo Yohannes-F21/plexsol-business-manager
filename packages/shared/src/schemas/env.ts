@@ -12,6 +12,11 @@ export const apiEnvSchema = z.object({
   API_HOST: z.string().default("0.0.0.0"),
   API_PORT: z.coerce.number().int().positive().default(4000),
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
+  /**
+   * Public web origin for password-reset links in emails.
+   * Local: http://localhost:5173 — Production: https://your-web-host
+   */
+  APP_WEB_URL: z.string().url().default("http://localhost:5173"),
   /** Signs the httpOnly session cookie via cookie-parser. */
   SESSION_SECRET: z.string().min(16),
   SESSION_COOKIE_NAME: z.string().min(1).default("plexsol_session"),
@@ -23,6 +28,15 @@ export const apiEnvSchema = z.object({
     .positive()
     .default(15 * 60 * 1000),
   DATABASE_URL: z.string().url().min(1),
+  /** Used for password-reset emails (optional — falls back to console transport). */
+  SMTP_HOST: z.string().optional().default(""),
+  SMTP_PORT: z.coerce.number().int().positive().default(465),
+  SMTP_USER: z.string().optional().default(""),
+  SMTP_PASSWORD: z.string().optional().default(""),
+  EMAIL_FROM: z
+    .string()
+    .min(1)
+    .default("Plexsol Business Manager <noreply@plexsol.com>"),
 });
 
 export const workerEnvSchema = z.object({

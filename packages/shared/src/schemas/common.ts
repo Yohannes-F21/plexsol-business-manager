@@ -23,6 +23,13 @@ export const optionalStringSchema = z
 /** Accepts YYYY-MM-DD or ISO datetime strings. */
 export const dateInputSchema = z.string().min(1);
 
+/** Optional date field — empty string / null / undefined → null. */
+export const optionalDateInputSchema = z
+  .union([dateInputSchema, z.literal("")])
+  .optional()
+  .nullable()
+  .transform((value) => (value && value.length > 0 ? value : null));
+
 export const paginationSchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   pageSize: z.coerce.number().int().positive().max(100).default(20),

@@ -49,6 +49,34 @@ function remaining(total: Prisma.Decimal | string, allocated: Prisma.Decimal | s
   return value.lt(0) ? money(0) : value;
 }
 
+/** Sum of payment allocations keyed by project id. Missing ids are treated as zero. */
+export async function getProjectAllocatedTotals(
+  db: Db,
+  projectIds: string[],
+): Promise<Map<string, ReturnType<typeof money>>> {
+  const totals = new Map<string, ReturnType<typeof money>>();
+  if (projectIds.length === 0) return totals;
+
+  const grouped = await db.paymentAllocation.groupBy({
+    by: ["projectId"],
+    where: { projectId: { in: projectIds } },
+    _sum: { amount: true },
+  });
+
+  for (const row of grouped) {
+    if (!row.projectId) continue;
+    totals.set(row.projectId, money(row._sum.amount ?? 0));
+  }
+  return totals;
+}
+
+export function projectRemainingBalance(
+  agreedPrice: Prisma.Decimal | string,
+  allocated: Prisma.Decimal | string,
+) {
+  return remaining(agreedPrice, allocated);
+}
+
 export async function getClientOutstandingBalances(
   db: Db,
   clientId: string,

@@ -18,6 +18,11 @@ import {
   Wallet,
 } from "lucide-react";
 import {
+  UsdEtbRateFields,
+  type FxMode,
+} from "@/components/fx/usd-etb-rate-fields";
+import { listExchangeRates } from "@/features/subscriptions/api";
+import {
   Cell,
   Legend,
   Pie,
@@ -46,8 +51,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { CurrencySelect } from "@/components/ui/currency-select";
+import { Combobox } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -61,7 +67,9 @@ import { getDashboardSnapshot } from "@/features/dashboard/data/repository";
 import { paymentMethodsApi } from "@/features/payment-methods/api";
 import { fetchReport } from "@/features/reports/api";
 import { ApiError } from "@/lib/api";
+import { comboboxField } from "@/lib/combobox-field";
 import { formatDate, formatMoney, toDateInputValue } from "@/lib/format";
+import { toastError, toastSuccess } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 import { expenseCategoriesApi, expensesApi, type Expense } from "./api";
 
@@ -175,17 +183,41 @@ export function ExpensesPage() {
     ],
   });
 
+  const [fxMode, setFxMode] = useState<FxMode>("cbe");
+
   const form = useForm<ExpenseCreateInput>({
     resolver: zodResolver(expenseCreateSchema) as never,
     defaultValues: {
       categoryId: "",
       amount: "",
       currencyCode: "ETB",
+      amountEtb: undefined,
+      exchangeRateId: null,
       description: "",
       incurredAt: toDateInputValue(new Date()),
       paymentMethodId: null,
     },
   });
+
+  const expenseCurrency = (form.watch("currencyCode") || "ETB").toUpperCase();
+  const needsFx = expenseCurrency !== "ETB";
+  const ratesQuery = useQuery({
+    queryKey: ["exchange-rates", "USD", "ETB"],
+    queryFn: () =>
+      listExchangeRates({
+        fromCurrencyCode: "USD",
+        toCurrencyCode: "ETB",
+        pageSize: 30,
+      }),
+    enabled: formOpen && needsFx,
+  });
+  const cbeRates = useMemo(
+    () =>
+      (ratesQuery.data?.data ?? []).filter(
+        (rate) => (rate.source ?? "").toLowerCase() === "cbe",
+      ),
+    [ratesQuery.data],
+  );
 
   const selectableCategories = categories.filter(
     (category) => category.slug !== "subscription_renewal",
@@ -197,18 +229,20 @@ export function ExpensesPage() {
 
   const saveMutation = useMutation({
     mutationFn: async (values: ExpenseCreateInput) => {
+      const currency = (values.currencyCode || "ETB").toUpperCase();
+      const useCbe = currency !== "ETB" && fxMode === "cbe";
       const payload = {
         ...values,
         paymentMethodId: values.paymentMethodId || null,
         amountEtb:
-          values.currencyCode === "ETB" || !values.currencyCode
-            ? values.amount
-            : values.amountEtb,
+          currency === "ETB" ? values.amount : values.amountEtb || undefined,
+        exchangeRateId: useCbe ? values.exchangeRateId || null : null,
       };
       if (editing) return expensesApi.update(editing.id, payload);
       return expensesApi.create(payload);
     },
     onSuccess: async () => {
+      toastSuccess(editing ? "Expense updated" : "Expense recorded");
       setFormOpen(false);
       setEditing(null);
       await queryClient.invalidateQueries({ queryKey: ["expenses"] });
@@ -225,20 +259,27 @@ export function ExpensesPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => expensesApi.remove(id),
     onSuccess: async () => {
+      toastSuccess("Expense deleted");
       setDeleting(null);
       await queryClient.invalidateQueries({ queryKey: ["expenses"] });
       await queryClient.invalidateQueries({ queryKey: ["reports"] });
       await queryClient.invalidateQueries({ queryKey: ["dashboard"] });
+    },
+    onError: (error) => {
+      toastError(error);
     },
   });
 
   const openCreate = () => {
     setEditing(null);
     setFormError(null);
+    setFxMode("cbe");
     form.reset({
       categoryId: selectableCategories[0]?.id ?? "",
       amount: "",
       currencyCode: "ETB",
+      amountEtb: undefined,
+      exchangeRateId: null,
       description: "",
       incurredAt: toDateInputValue(new Date()),
       paymentMethodId: null,
@@ -250,11 +291,13 @@ export function ExpensesPage() {
     if (expense.isSubscriptionRenewal) return;
     setEditing(expense);
     setFormError(null);
+    setFxMode(expense.exchangeRateId ? "cbe" : "manual");
     form.reset({
       categoryId: expense.categoryId,
       amount: expense.amount,
       currencyCode: expense.currencyCode,
       amountEtb: expense.amountEtb,
+      exchangeRateId: expense.exchangeRateId,
       description: expense.description,
       incurredAt: toDateInputValue(expense.incurredAt),
       paymentMethodId: expense.paymentMethodId,
@@ -496,21 +539,21 @@ export function ExpensesPage() {
         }}
         searchPlaceholder="Search description…"
         filters={
-          <Select
+          <Combobox
             value={categoryId}
-            onChange={(event) => {
-              setCategoryId(event.target.value);
+            onChange={(value) => {
+              setCategoryId(value);
               setPage(1);
             }}
             className="w-48"
-          >
-            <option value="all">All categories</option>
-            {categories.map((category) => (
-              <option key={category.id} value={category.id}>
-                {category.name}
-              </option>
-            ))}
-          </Select>
+            options={[
+              { value: "all", label: "All categories" },
+              ...categories.map((category) => ({
+                value: category.id,
+                label: category.name,
+              })),
+            ]}
+          />
         }
       />
 
@@ -587,37 +630,48 @@ export function ExpensesPage() {
                     {expense.paymentMethod?.name ?? "—"}
                   </TableCell>
                   <TableCell className="pr-5 text-right md:pr-6">
-                    <div className="flex justify-end gap-1">
+                    <div className="flex justify-end gap-0.5">
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon"
+                        size="icon-sm"
                         asChild
+                        title="View expense"
                         aria-label={`View ${expense.description}`}
                       >
                         <Link to={`/expenses/${expense.id}`}>
-                          <Eye className="size-5" strokeWidth={1.75} />
+                          <Eye strokeWidth={1.75} />
                         </Link>
                       </Button>
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon"
+                        size="icon-sm"
                         disabled={expense.isSubscriptionRenewal}
+                        title={
+                          expense.isSubscriptionRenewal
+                            ? "Managed by subscription renewal"
+                            : "Edit expense"
+                        }
                         aria-label={`Edit ${expense.description}`}
                         onClick={() => openEdit(expense)}
                       >
-                        <Pencil className="size-5" strokeWidth={1.75} />
+                        <Pencil strokeWidth={1.75} />
                       </Button>
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon"
+                        size="icon-sm"
                         disabled={expense.isSubscriptionRenewal}
+                        title={
+                          expense.isSubscriptionRenewal
+                            ? "Managed by subscription renewal"
+                            : "Delete expense"
+                        }
                         aria-label={`Delete ${expense.description}`}
                         onClick={() => setDeleting(expense)}
                       >
-                        <Trash2 className="size-5" strokeWidth={1.75} />
+                        <Trash2 strokeWidth={1.75} />
                       </Button>
                     </div>
                   </TableCell>
@@ -661,14 +715,17 @@ export function ExpensesPage() {
               htmlFor="categoryId"
               error={form.formState.errors.categoryId?.message}
             >
-              <Select id="categoryId" {...form.register("categoryId")}>
-                <option value="">Select category</option>
-                {selectableCategories.map((category) => (
-                  <option key={category.id} value={category.id}>
-                    {category.name}
-                  </option>
-                ))}
-              </Select>
+              <Combobox
+                id="categoryId"
+                {...comboboxField(form, "categoryId")}
+                options={[
+                  { value: "", label: "Select category" },
+                  ...selectableCategories.map((category) => ({
+                    value: category.id,
+                    label: category.name,
+                  })),
+                ]}
+              />
             </FormField>
             <FormField
               label="Description"
@@ -686,13 +743,43 @@ export function ExpensesPage() {
                 <Input id="amount" {...form.register("amount")} />
               </FormField>
               <FormField label="Currency" htmlFor="currencyCode">
-                <Input
+                <CurrencySelect
                   id="currencyCode"
-                  maxLength={3}
-                  {...form.register("currencyCode")}
+                  {...comboboxField(form, "currencyCode")}
                 />
               </FormField>
             </div>
+            {needsFx ? (
+              <UsdEtbRateFields
+                mode={fxMode}
+                onModeChange={(mode) => {
+                  setFxMode(mode);
+                  if (mode === "manual") {
+                    form.setValue("exchangeRateId", null, {
+                      shouldDirty: true,
+                    });
+                  }
+                }}
+                rates={cbeRates}
+                ratesLoading={ratesQuery.isLoading}
+                exchangeRateId={form.watch("exchangeRateId") ?? ""}
+                onExchangeRateIdChange={(id) =>
+                  form.setValue("exchangeRateId", id || null, {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  })
+                }
+                amount={form.watch("amount") ?? ""}
+                amountEtb={form.watch("amountEtb") ?? ""}
+                onAmountEtbChange={(value) =>
+                  form.setValue("amountEtb", value, {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  })
+                }
+                amountEtbError={form.formState.errors.amountEtb?.message}
+              />
+            ) : null}
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField
                 label="Incurred on"
@@ -706,23 +793,25 @@ export function ExpensesPage() {
                 />
               </FormField>
               <FormField label="Payment method" htmlFor="paymentMethodId">
-                <Select
+                <Combobox
                   id="paymentMethodId"
                   value={form.watch("paymentMethodId") ?? ""}
-                  onChange={(event) =>
+                  onChange={(value) =>
                     form.setValue(
                       "paymentMethodId",
-                      event.target.value || null,
+                      value || null,
+                      { shouldDirty: true, shouldValidate: true },
                     )
                   }
-                >
-                  <option value="">Unspecified</option>
-                  {methods.map((method) => (
-                    <option key={method.id} value={method.id}>
-                      {method.name}
-                    </option>
-                  ))}
-                </Select>
+                  onBlur={() => void form.trigger("paymentMethodId")}
+                  options={[
+                    { value: "", label: "Unspecified" },
+                    ...methods.map((method) => ({
+                      value: method.id,
+                      label: method.name,
+                    })),
+                  ]}
+                />
               </FormField>
             </div>
             {formError ? (

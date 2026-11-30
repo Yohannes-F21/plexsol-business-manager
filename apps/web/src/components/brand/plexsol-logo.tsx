@@ -4,7 +4,8 @@ type PlexsolLogoProps = {
   className?: string;
   /**
    * Dual-surface logo policy:
-   * - `official` — `/brand/plexsol_logo.png` (orange + white on black) for dark surfaces.
+   * - `official` — `/brand/plexsol_logo_on_dark.png` (orange + white, transparent)
+   *   for dark surfaces (sign-in panel, etc.).
    * - `light` — `/brand/plexsol_logo_light.png` derived from the official asset
    *   (transparent bg, charcoal wordmark) for the light SaaS shell.
    */
@@ -26,7 +27,7 @@ export function PlexsolLogo({
 }: PlexsolLogoProps) {
   const src =
     variant === "official"
-      ? "/brand/plexsol_logo.png"
+      ? "/brand/plexsol_logo_on_dark.png"
       : "/brand/plexsol_logo_light.png";
 
   if (variant === "light" && compact) {

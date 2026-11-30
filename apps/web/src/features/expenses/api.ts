@@ -16,6 +16,7 @@ export type Expense = {
   amount: string;
   currencyCode: string;
   amountEtb: string;
+  exchangeRateId?: string | null;
   description: string;
   incurredAt: string;
   paymentMethodId: string | null;

@@ -22,8 +22,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Combobox } from "@/components/ui/combobox";
+import { CurrencySelect } from "@/components/ui/currency-select";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -43,14 +44,16 @@ import {
   type PaymentMethod,
 } from "@/features/payment-methods/api";
 import {
-  createExchangeRate,
   listExchangeRates,
+  syncCbeExchangeRates,
   subscriptionCategoriesApi,
   type SubscriptionCategory,
 } from "@/features/subscriptions/api";
 import { useAuth } from "@/hooks/use-auth";
 import { ApiError, apiFetch } from "@/lib/api";
+import { comboboxField } from "@/lib/combobox-field";
 import { formatDate, labelize, toDateInputValue } from "@/lib/format";
+import { toastError, toastSuccess } from "@/lib/toast";
 import { cn } from "@/lib/utils";
 
 type Tab =
@@ -211,6 +214,7 @@ function OpsSettingsPanel() {
       ]);
     },
     onSuccess: () => {
+      toastSuccess("Settings saved");
       setError(null);
       void queryClient.invalidateQueries({ queryKey: ["settings"] });
     },
@@ -311,167 +315,115 @@ async function upsertSetting(key: string, value: unknown) {
 function ExchangeRatesPanel() {
   const { user } = useAuth();
   const queryClient = useQueryClient();
-  const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const isAdmin = user?.role === "ADMIN";
 
   const query = useQuery({
-    queryKey: ["exchange-rates", "settings"],
-    queryFn: () => listExchangeRates({ pageSize: 50, toCurrencyCode: "ETB" }),
-  });
-
-  const form = useForm<{
-    fromCurrencyCode: string;
-    toCurrencyCode: string;
-    rate: string;
-    effectiveAt: string;
-    source: string;
-  }>({
-    defaultValues: {
-      fromCurrencyCode: "USD",
-      toCurrencyCode: "ETB",
-      rate: "",
-      effectiveAt: toDateInputValue(new Date()),
-      source: "manual",
-    },
-  });
-
-  const createMutation = useMutation({
-    mutationFn: createExchangeRate,
-    onSuccess: () => {
-      setOpen(false);
-      setError(null);
-      form.reset({
+    queryKey: ["exchange-rates", "settings", "cbe"],
+    queryFn: () =>
+      listExchangeRates({
         fromCurrencyCode: "USD",
         toCurrencyCode: "ETB",
-        rate: "",
-        effectiveAt: toDateInputValue(new Date()),
-        source: "manual",
-      });
+        pageSize: 30,
+      }),
+  });
+
+  const syncMutation = useMutation({
+    mutationFn: syncCbeExchangeRates,
+    onSuccess: (response) => {
+      const result = response.data;
+      const detail = `Added ${result.upserted}, empty days ${result.missingOrEmpty}, pruned ${result.pruned}`;
+      if (result.errors?.length) {
+        setError(result.errors[0] ?? "CBE sync reported errors");
+        toastError(result.errors[0] ?? "CBE sync reported errors");
+      } else {
+        setError(null);
+        toastSuccess("CBE rates synced", detail);
+      }
       void queryClient.invalidateQueries({ queryKey: ["exchange-rates"] });
     },
     onError: (err) => {
-      setError(err instanceof ApiError ? err.message : "Failed to create rate");
+      setError(err instanceof ApiError ? err.message : "CBE sync failed");
+      toastError(err);
     },
   });
 
-  return (
-    <>
-      <ReferencePanel
-        title="Historical exchange rates"
-        onAdd={() => {
-          if (!isAdmin) {
-            setError("Only administrators can add exchange rates.");
-            return;
-          }
-          setError(null);
-          setOpen(true);
-        }}
-        loading={query.isLoading}
-      >
-        <p className="border-b border-border px-4 py-3 text-sm text-muted-foreground">
-          Rates are append-only snapshots (never overwritten). Use a new effective date for updates.
-        </p>
-        {!query.data?.data.length ? (
-          <p className="px-4 py-8 text-center text-sm text-muted-foreground">
-            No exchange rates yet.
-          </p>
-        ) : (
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Pair</TableHead>
-                <TableHead>Rate</TableHead>
-                <TableHead>Effective</TableHead>
-                <TableHead>Source</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {query.data.data.map((rate) => (
-                <TableRow key={rate.id}>
-                  <TableCell className="font-medium">
-                    {rate.fromCurrencyCode} → {rate.toCurrencyCode}
-                  </TableCell>
-                  <TableCell className="tabular-nums">{rate.rate}</TableCell>
-                  <TableCell>{formatDate(rate.effectiveAt)}</TableCell>
-                  <TableCell>{rate.source ?? "—"}</TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-      </ReferencePanel>
+  const cbeRates = (query.data?.data ?? []).filter(
+    (rate) => (rate.source ?? "").toLowerCase() === "cbe",
+  );
 
-      {error && !open ? (
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-lg font-semibold tracking-tight">
+            CBE USD → ETB rates
+          </h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Daily transactional selling rates from Commercial Bank of Ethiopia.
+            The worker keeps the latest 30 days automatically.
+          </p>
+        </div>
+        {isAdmin ? (
+          <Button
+            type="button"
+            onClick={() => syncMutation.mutate()}
+            disabled={syncMutation.isPending}
+          >
+            {syncMutation.isPending ? (
+              <Spinner className="size-4" />
+            ) : (
+              <RefreshCw className="size-5" />
+            )}
+            Sync now
+          </Button>
+        ) : null}
+      </div>
+
+      {error ? (
         <p className="text-sm text-destructive" role="alert">
           {error}
         </p>
       ) : null}
 
-      <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Add exchange rate</DialogTitle>
-          </DialogHeader>
-          <form
-            className="space-y-4"
-            onSubmit={form.handleSubmit((values) => {
-              setError(null);
-              createMutation.mutate({
-                fromCurrencyCode: values.fromCurrencyCode,
-                toCurrencyCode: values.toCurrencyCode,
-                rate: values.rate,
-                effectiveAt: values.effectiveAt,
-                source: values.source || "manual",
-              });
-            })}
-          >
-            {error ? (
-              <p className="text-sm text-destructive" role="alert">
-                {error}
-              </p>
-            ) : null}
-            <FormField label="From currency" error={form.formState.errors.fromCurrencyCode?.message}>
-              <Select {...form.register("fromCurrencyCode")}>
-                <option value="USD">USD</option>
-                <option value="EUR">EUR</option>
-                <option value="ETB">ETB</option>
-              </Select>
-            </FormField>
-            <FormField label="To currency" error={form.formState.errors.toCurrencyCode?.message}>
-              <Select {...form.register("toCurrencyCode")}>
-                <option value="ETB">ETB</option>
-                <option value="USD">USD</option>
-                <option value="EUR">EUR</option>
-              </Select>
-            </FormField>
-            <FormField
-              label="Rate (units of to-currency per 1 from)"
-              error={form.formState.errors.rate?.message}
-            >
-              <Input
-                {...form.register("rate", { required: "Rate is required" })}
-                placeholder="56.50000000"
-              />
-            </FormField>
-            <FormField label="Effective at" error={form.formState.errors.effectiveAt?.message}>
-              <Input type="date" {...form.register("effectiveAt", { required: true })} />
-            </FormField>
-            <FormField label="Source">
-              <Input {...form.register("source")} placeholder="manual" />
-            </FormField>
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" disabled={createMutation.isPending}>
-                Save snapshot
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-    </>
+      {query.isLoading ? (
+        <div className="flex justify-center py-12">
+          <Spinner className="size-8" />
+        </div>
+      ) : (
+        <div className="overflow-hidden rounded-[14px] border border-border bg-card shadow-[var(--shadow-card)]">
+          {!cbeRates.length ? (
+            <p className="px-4 py-8 text-center text-sm text-muted-foreground">
+              No CBE rates yet. Admins can click Sync now, or wait for the worker
+              tick.
+            </p>
+          ) : (
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Pair</TableHead>
+                  <TableHead>Selling rate</TableHead>
+                  <TableHead>Effective</TableHead>
+                  <TableHead>Source</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {cbeRates.map((rate) => (
+                  <TableRow key={rate.id}>
+                    <TableCell className="font-medium">
+                      {rate.fromCurrencyCode} → {rate.toCurrencyCode}
+                    </TableCell>
+                    <TableCell className="tabular-nums">{rate.rate}</TableCell>
+                    <TableCell>{formatDate(rate.effectiveAt)}</TableCell>
+                    <TableCell>{rate.source ?? "—"}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -505,6 +457,7 @@ function PaymentMethodsPanel() {
       return paymentMethodsApi.create(values);
     },
     onSuccess: async () => {
+      toastSuccess(editing ? "Payment method updated" : "Payment method created");
       setOpen(false);
       setEditing(null);
       await queryClient.invalidateQueries({ queryKey: ["payment-methods"] });
@@ -517,8 +470,12 @@ function PaymentMethodsPanel() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => paymentMethodsApi.remove(id),
     onSuccess: async () => {
+      toastSuccess("Payment method deleted");
       setDeleting(null);
       await queryClient.invalidateQueries({ queryKey: ["payment-methods"] });
+    },
+    onError: (error) => {
+      toastError(error);
     },
   });
 
@@ -606,25 +563,34 @@ function PaymentMethodsPanel() {
               <Input id="pm-name" {...form.register("name", { required: true })} />
             </FormField>
             <FormField label="Type" htmlFor="pm-type">
-              <Select id="pm-type" {...form.register("type")}>
-                <option value="BANK_TRANSFER">Bank transfer</option>
-                <option value="CASH">Cash</option>
-                <option value="CARD">Card</option>
-                <option value="MOBILE_MONEY">Mobile money</option>
-                <option value="OTHER">Other</option>
-              </Select>
+              <Combobox
+                id="pm-type"
+                {...comboboxField(form, "type")}
+                options={[
+                  { value: "BANK_TRANSFER", label: "Bank transfer" },
+                  { value: "CASH", label: "Cash" },
+                  { value: "CARD", label: "Card" },
+                  { value: "MOBILE_MONEY", label: "Mobile money" },
+                  { value: "OTHER", label: "Other" },
+                ]}
+              />
             </FormField>
             <FormField label="Status" htmlFor="pm-active">
-              <Select
+              <Combobox
                 id="pm-active"
                 value={form.watch("isActive") ? "true" : "false"}
-                onChange={(event) =>
-                  form.setValue("isActive", event.target.value === "true")
+                onChange={(value) =>
+                  form.setValue("isActive", value === "true", {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  })
                 }
-              >
-                <option value="true">Active</option>
-                <option value="false">Inactive</option>
-              </Select>
+                onBlur={() => void form.trigger("isActive")}
+                options={[
+                  { value: "true", label: "Active" },
+                  { value: "false", label: "Inactive" },
+                ]}
+              />
             </FormField>
             {error ? (
               <p className="text-sm text-destructive">{error}</p>
@@ -767,6 +733,7 @@ function CategoryPanel<T>({
       return create(body);
     },
     onSuccess: async () => {
+      toastSuccess(editingId ? "Category updated" : "Category created");
       setOpen(false);
       setEditingId(null);
       await queryClient.invalidateQueries({ queryKey: [queryKey] });
@@ -779,8 +746,12 @@ function CategoryPanel<T>({
   const deleteMutation = useMutation({
     mutationFn: (id: string) => remove(id),
     onSuccess: async () => {
+      toastSuccess("Category deleted");
       setDeletingId(null);
       await queryClient.invalidateQueries({ queryKey: [queryKey] });
+    },
+    onError: (error) => {
+      toastError(error);
     },
   });
 

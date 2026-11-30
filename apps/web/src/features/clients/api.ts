@@ -6,7 +6,9 @@ export type Client = {
   name: string;
   email: string | null;
   phone: string | null;
-  company: string | null;
+  clientType: "INDIVIDUAL" | "COMPANY";
+  tinNumber: string | null;
+  contactPerson: string | null;
   notes: string | null;
   isActive: boolean;
   createdAt: string;

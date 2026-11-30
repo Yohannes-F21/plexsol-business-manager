@@ -131,6 +131,10 @@ export async function processEmailJob(
             leaseExpiresAt: null,
           },
         });
+        await markNotificationsReadForEntity(db, {
+          entityType: "EmailJob",
+          entityId: job.id,
+        });
         await writeJobLog(db, {
           workerId,
           jobKind: "EmailJob",
@@ -195,6 +199,20 @@ export async function processEmailJob(
         leaseExpiresAt: null,
       },
     });
+    if (job.scheduledEventId) {
+      await db.scheduledEvent.updateMany({
+        where: {
+          id: job.scheduledEventId,
+          status: { in: ["APPROVED", "AWAITING_APPROVAL", "PROCESSING"] },
+        },
+        data: {
+          status: "COMPLETED",
+          claimedBy: null,
+          claimedAt: null,
+          leaseExpiresAt: null,
+        },
+      });
+    }
     await writeJobLog(db, {
       workerId,
       jobKind: "EmailJob",

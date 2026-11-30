@@ -8,9 +8,9 @@ import { PageHeader } from "@/components/crud/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Combobox } from "@/components/ui/combobox";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -21,7 +21,9 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { ApiError } from "@/lib/api";
+import { comboboxField } from "@/lib/combobox-field";
 import { formatDate, formatMoney } from "@/lib/format";
+import { toastSuccess } from "@/lib/toast";
 import {
   allocatePaymentBatch,
   getClientBalances,
@@ -97,6 +99,7 @@ export function PaymentDetailPage() {
       return allocatePaymentBatch(id, allocations);
     },
     onSuccess: async () => {
+      toastSuccess("Allocation saved");
       setError(null);
       form.reset({
         lines: [{ amount: "", targetType: "project", targetId: "" }],
@@ -277,44 +280,43 @@ export function PaymentDetailPage() {
                     className="grid gap-3 rounded-[14px] border border-border bg-muted/30 p-4 sm:grid-cols-[1fr_1.4fr_1fr_auto]"
                   >
                     <FormField label="Type" htmlFor={`type-${index}`}>
-                      <Select
+                      <Combobox
                         id={`type-${index}`}
-                        {...form.register(`lines.${index}.targetType`)}
-                      >
-                        <option value="project">Project</option>
-                        <option value="cycle">Billing cycle</option>
-                      </Select>
+                        {...comboboxField(
+                          form,
+                          `lines.${index}.targetType`,
+                        )}
+                        options={[
+                          { value: "project", label: "Project" },
+                          { value: "cycle", label: "Billing cycle" },
+                        ]}
+                      />
                     </FormField>
                     <FormField label="Target" htmlFor={`target-${index}`}>
-                      <Select
+                      <Combobox
                         id={`target-${index}`}
-                        {...form.register(`lines.${index}.targetId`)}
-                      >
-                        <option value="">Select…</option>
-                        {targetType === "project"
-                          ? projects.map((project) => (
-                              <option
-                                key={project.projectId}
-                                value={project.projectId}
-                              >
-                                {project.name} · due{" "}
-                                {formatMoney(
+                        {...comboboxField(form, `lines.${index}.targetId`)}
+                        options={[
+                          { value: "", label: "Select…" },
+                          ...(targetType === "project"
+                            ? projects.map((project) => ({
+                                value: project.projectId,
+                                label: `${project.name} · due ${formatMoney(
                                   project.outstanding,
                                   project.currencyCode,
-                                )}
-                              </option>
-                            ))
-                          : cycles.map((cycle) => (
-                              <option key={cycle.cycleId} value={cycle.cycleId}>
-                                {cycle.projectName} ·{" "}
-                                {formatDate(cycle.periodStart)} · due{" "}
-                                {formatMoney(
+                                )}`,
+                              }))
+                            : cycles.map((cycle) => ({
+                                value: cycle.cycleId,
+                                label: `${cycle.projectName} · ${formatDate(
+                                  cycle.periodStart,
+                                )} · due ${formatMoney(
                                   cycle.outstanding,
                                   cycle.currencyCode,
-                                )}
-                              </option>
-                            ))}
-                      </Select>
+                                )}`,
+                              }))),
+                        ]}
+                      />
                     </FormField>
                     <FormField label="Amount" htmlFor={`amount-${index}`}>
                       <Input

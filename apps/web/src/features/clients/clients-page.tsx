@@ -39,7 +39,7 @@ import {
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { Combobox } from "@/components/ui/combobox";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -54,6 +54,7 @@ import { projectsApi } from "@/features/projects/api";
 import { fetchReport } from "@/features/reports/api";
 import { ApiError } from "@/lib/api";
 import { formatMoney } from "@/lib/format";
+import { toastError, toastSuccess } from "@/lib/toast";
 import { clientsApi, type Client } from "./api";
 import { ClientsProjectsTabs } from "./clients-projects-tabs";
 import { SummaryCard } from "@/components/crud/summary-card";
@@ -132,20 +133,41 @@ export function ClientsPage() {
       name: "",
       email: "",
       phone: "",
-      company: "",
+      clientType: "INDIVIDUAL",
+      tinNumber: "",
+      contactPerson: "",
       notes: "",
       isActive: true,
     },
   });
 
+  const clientType = form.watch("clientType") ?? "INDIVIDUAL";
+  const isCompany = clientType === "COMPANY";
+
   const saveMutation = useMutation({
     mutationFn: async (values: ClientCreateInput) => {
+      const payload: ClientCreateInput = {
+        ...values,
+        email: values.email?.trim() ? values.email : null,
+        phone: values.phone?.trim() ? values.phone : null,
+        notes: values.notes?.trim() ? values.notes : null,
+        clientType: values.clientType ?? "INDIVIDUAL",
+        tinNumber:
+          (values.clientType ?? "INDIVIDUAL") === "COMPANY"
+            ? values.tinNumber?.trim() || null
+            : null,
+        contactPerson:
+          (values.clientType ?? "INDIVIDUAL") === "COMPANY"
+            ? values.contactPerson?.trim() || null
+            : null,
+      };
       if (editing) {
-        return clientsApi.update(editing.id, values);
+        return clientsApi.update(editing.id, payload);
       }
-      return clientsApi.create(values);
+      return clientsApi.create(payload);
     },
     onSuccess: async () => {
+      toastSuccess(editing ? "Client updated" : "Client created");
       setFormOpen(false);
       setEditing(null);
       form.reset();
@@ -161,22 +183,30 @@ export function ClientsPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => clientsApi.remove(id),
     onSuccess: async () => {
+      toastSuccess("Client deleted");
       setDeleting(null);
       await queryClient.invalidateQueries({ queryKey: ["clients"] });
     },
+    onError: (error) => {
+      toastError(error);
+    },
+  });
+
+  const blankForm = (): ClientCreateInput => ({
+    name: "",
+    email: "",
+    phone: "",
+    clientType: "INDIVIDUAL",
+    tinNumber: "",
+    contactPerson: "",
+    notes: "",
+    isActive: true,
   });
 
   const openCreate = () => {
     setEditing(null);
     setFormError(null);
-    form.reset({
-      name: "",
-      email: "",
-      phone: "",
-      company: "",
-      notes: "",
-      isActive: true,
-    });
+    form.reset(blankForm());
     setFormOpen(true);
   };
 
@@ -185,14 +215,7 @@ export function ClientsPage() {
     if (!state?.openCreate) return;
     setEditing(null);
     setFormError(null);
-    form.reset({
-      name: "",
-      email: "",
-      phone: "",
-      company: "",
-      notes: "",
-      isActive: true,
-    });
+    form.reset(blankForm());
     setFormOpen(true);
     navigate(location.pathname, { replace: true, state: {} });
   }, [form, location.pathname, location.state, navigate]);
@@ -204,7 +227,9 @@ export function ClientsPage() {
       name: client.name,
       email: client.email ?? "",
       phone: client.phone ?? "",
-      company: client.company ?? "",
+      clientType: client.clientType,
+      tinNumber: client.tinNumber ?? "",
+      contactPerson: client.contactPerson ?? "",
       notes: client.notes ?? "",
       isActive: client.isActive,
     });
@@ -280,20 +305,22 @@ export function ClientsPage() {
           setSearch(value);
           setPage(1);
         }}
-        searchPlaceholder="Search clients by name, contact, or company…"
+        searchPlaceholder="Search by name, contact person, TIN, or email…"
         filters={
-          <Select
+          <Combobox
+            className="w-44"
             value={activeFilter}
-            onChange={(event) => {
-              setActiveFilter(event.target.value as typeof activeFilter);
+            onChange={(value) => {
+              setActiveFilter(value as typeof activeFilter);
               setPage(1);
             }}
-            className="w-40"
-          >
-            <option value="all">Status: All</option>
-            <option value="true">Active</option>
-            <option value="false">Inactive</option>
-          </Select>
+            options={[
+              { value: "all", label: "Status: All" },
+              { value: "true", label: "Active" },
+              { value: "false", label: "Inactive" },
+            ]}
+            placeholder="Status"
+          />
         }
       />
 
@@ -319,6 +346,7 @@ export function ClientsPage() {
               <TableRow className="hover:bg-transparent">
                 <TableHead className="w-12 pl-5 md:pl-6">#</TableHead>
                 <TableHead>Client Name</TableHead>
+                <TableHead>Type</TableHead>
                 <TableHead>Contact</TableHead>
                 <TableHead className="text-right">Projects</TableHead>
                 <TableHead>Status</TableHead>
@@ -343,11 +371,23 @@ export function ClientsPage() {
                       >
                         {client.name}
                       </Link>
-                      {client.company ? (
+                      {client.clientType === "COMPANY" &&
+                      client.contactPerson ? (
                         <p className="text-xs leading-[18px] text-muted-foreground">
-                          {client.company}
+                          {client.contactPerson}
                         </p>
                       ) : null}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={
+                          client.clientType === "COMPANY" ? "default" : "muted"
+                        }
+                      >
+                        {client.clientType === "COMPANY"
+                          ? "Company"
+                          : "Individual"}
+                      </Badge>
                     </TableCell>
                     <TableCell>
                       <div className="space-y-1 text-sm">
@@ -382,35 +422,38 @@ export function ClientsPage() {
                       </Badge>
                     </TableCell>
                     <TableCell className="pr-5 text-right md:pr-6">
-                      <div className="flex justify-end gap-1">
+                      <div className="flex justify-end gap-0.5">
                         <Button
                           type="button"
                           variant="ghost"
-                          size="icon"
+                          size="icon-sm"
                           asChild
+                          title="View client"
                           aria-label={`View ${client.name}`}
                         >
                           <Link to={`/clients/${client.id}`}>
-                            <Eye className="size-5" strokeWidth={1.75} />
+                            <Eye strokeWidth={1.75} />
                           </Link>
                         </Button>
                         <Button
                           type="button"
                           variant="ghost"
-                          size="icon"
+                          size="icon-sm"
+                          title="Edit client"
                           aria-label={`Edit ${client.name}`}
                           onClick={() => openEdit(client)}
                         >
-                          <Pencil className="size-5" strokeWidth={1.75} />
+                          <Pencil strokeWidth={1.75} />
                         </Button>
                         <Button
                           type="button"
                           variant="ghost"
-                          size="icon"
+                          size="icon-sm"
+                          title="Delete client"
                           aria-label={`Delete ${client.name}`}
                           onClick={() => setDeleting(client)}
                         >
-                          <Trash2 className="size-5" strokeWidth={1.75} />
+                          <Trash2 strokeWidth={1.75} />
                         </Button>
                       </div>
                     </TableCell>
@@ -448,8 +491,36 @@ export function ClientsPage() {
             })}
             noValidate
           >
+            <FormField label="Client type" htmlFor="clientType">
+              <Combobox
+                id="clientType"
+                value={clientType}
+                onChange={(value) => {
+                  form.setValue(
+                    "clientType",
+                    value as ClientCreateInput["clientType"],
+                    { shouldDirty: true, shouldValidate: true },
+                  );
+                  if (value !== "COMPANY") {
+                    form.setValue("tinNumber", "", {
+                      shouldDirty: true,
+                      shouldValidate: true,
+                    });
+                    form.setValue("contactPerson", "", {
+                      shouldDirty: true,
+                      shouldValidate: true,
+                    });
+                  }
+                }}
+                options={[
+                  { value: "INDIVIDUAL", label: "Individual" },
+                  { value: "COMPANY", label: "Company" },
+                ]}
+                placeholder="Type"
+              />
+            </FormField>
             <FormField
-              label="Name"
+              label={isCompany ? "Company name" : "Name"}
               htmlFor="name"
               error={form.formState.errors.name?.message}
             >
@@ -471,13 +542,27 @@ export function ClientsPage() {
                 <Input id="phone" {...form.register("phone")} />
               </FormField>
             </div>
-            <FormField
-              label="Company"
-              htmlFor="company"
-              error={form.formState.errors.company?.message}
-            >
-              <Input id="company" {...form.register("company")} />
-            </FormField>
+            {isCompany ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <FormField
+                  label="TIN number"
+                  htmlFor="tinNumber"
+                  error={form.formState.errors.tinNumber?.message}
+                >
+                  <Input id="tinNumber" {...form.register("tinNumber")} />
+                </FormField>
+                <FormField
+                  label="Contact person"
+                  htmlFor="contactPerson"
+                  error={form.formState.errors.contactPerson?.message}
+                >
+                  <Input
+                    id="contactPerson"
+                    {...form.register("contactPerson")}
+                  />
+                </FormField>
+              </div>
+            ) : null}
             <FormField
               label="Notes"
               htmlFor="notes"
@@ -486,16 +571,21 @@ export function ClientsPage() {
               <Textarea id="notes" {...form.register("notes")} />
             </FormField>
             <FormField label="Status" htmlFor="isActive">
-              <Select
+              <Combobox
                 id="isActive"
                 value={form.watch("isActive") ? "true" : "false"}
-                onChange={(event) =>
-                  form.setValue("isActive", event.target.value === "true")
+                onChange={(value) =>
+                  form.setValue("isActive", value === "true", {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  })
                 }
-              >
-                <option value="true">Active</option>
-                <option value="false">Inactive</option>
-              </Select>
+                options={[
+                  { value: "true", label: "Active" },
+                  { value: "false", label: "Inactive" },
+                ]}
+                placeholder="Status"
+              />
             </FormField>
             {formError ? (
               <p className="rounded-[10px] bg-danger-background px-3 py-2 text-sm text-danger">

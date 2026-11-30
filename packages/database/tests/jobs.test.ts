@@ -7,6 +7,7 @@ import {
   approveEmailJob,
   cancelBillingCycleReminders,
   cancelSubscriptionReminders,
+  rejectEmailJob,
   claimEmailJobs,
   claimScheduledEvents,
   confirmSubscriptionRenewal,
@@ -16,9 +17,11 @@ import {
   recoverExpiredLeases,
   renderTemplate,
   resetConsoleEmailIdempotency,
+  resolveSubscriptionReminderRecipients,
   scheduleMaintenanceDueReminders,
   scheduleOverduePaymentDrafts,
   scheduleSubscriptionRemindersFor,
+  DEFAULT_SUBSCRIPTION_REMINDER_EMAIL,
 } from "../src/index.js";
 
 const rootEnv = path.resolve(
@@ -219,9 +222,67 @@ describe("Phase 7 jobs & email", () => {
     });
     await prisma.subscription.deleteMany({ where: { id: subscriptionId } });
     await prisma.user.deleteMany({
-      where: { email: `jobs-admin-${suffix}@example.com` },
+      where: {
+        email: {
+          in: [
+            `jobs-admin-${suffix}@example.com`,
+            `jobs-admin2-${suffix}@example.com`,
+          ],
+        },
+      },
     });
     await prisma.$disconnect();
+  });
+
+  it("fans subscription reminders to default ops inbox and all admins", async () => {
+    await prisma.user.upsert({
+      where: { email: `jobs-admin2-${suffix}@example.com` },
+      update: { role: "ADMIN", isActive: true },
+      create: {
+        email: `jobs-admin2-${suffix}@example.com`,
+        name: "Jobs Admin 2",
+        role: "ADMIN",
+        passwordHash: "test-hash-not-used",
+        isActive: true,
+      },
+    });
+
+    const recipients = await resolveSubscriptionReminderRecipients(prisma);
+    expect(recipients[0]).toBe(DEFAULT_SUBSCRIPTION_REMINDER_EMAIL);
+    expect(recipients).toEqual(
+      expect.arrayContaining([
+        DEFAULT_SUBSCRIPTION_REMINDER_EMAIL,
+        `jobs-admin-${suffix}@example.com`,
+        `jobs-admin2-${suffix}@example.com`,
+      ]),
+    );
+
+    const event = await prisma.scheduledEvent.create({
+      data: {
+        type: "SUBSCRIPTION_REMINDER",
+        entityType: "Subscription",
+        entityId: subscriptionId,
+        scheduledFor: new Date("2026-12-01T00:00:00.000Z"),
+        status: "PENDING",
+        requiresApproval: false,
+        idempotencyKey: `sub-fanout:${suffix}`,
+        payload: { expirationDate: "2026-12-31" },
+      },
+    });
+
+    await processScheduledEvent(prisma, {
+      workerId: `test-${suffix}-fanout`,
+      event,
+    });
+
+    const jobs = await prisma.emailJob.findMany({
+      where: { scheduledEventId: event.id },
+    });
+    expect(jobs).toHaveLength(recipients.length);
+    expect(
+      new Set(jobs.map((job) => job.toEmail.toLowerCase())),
+    ).toEqual(new Set(recipients));
+    expect(jobs.every((job) => job.status === "PENDING")).toBe(true);
   });
 
   it("schedules subscription reminders idempotently", async () => {
@@ -304,6 +365,9 @@ describe("Phase 7 jobs & email", () => {
     });
     expect(draft).toBeTruthy();
 
+    // While a draft is open, do not enqueue another event for the same cycle.
+    expect(await scheduleOverduePaymentDrafts(prisma, { asOf })).toBe(0);
+
     const claimed = await claimEmailJobs(prisma, {
       workerId: `test-${suffix}-email`,
       limit: 50,
@@ -353,6 +417,78 @@ describe("Phase 7 jobs & email", () => {
       where: { emailJobId: draft!.id },
     });
     expect(attempts).toBeGreaterThan(0);
+
+    // Still unpaid → next scheduler tick may queue another approval draft.
+    const before = await prisma.scheduledEvent.count({
+      where: { type: "OVERDUE_PAYMENT_EMAIL", entityId: cycleId },
+    });
+    await scheduleOverduePaymentDrafts(prisma, { asOf });
+    const after = await prisma.scheduledEvent.count({
+      where: { type: "OVERDUE_PAYMENT_EMAIL", entityId: cycleId },
+    });
+    expect(after).toBe(before + 1);
+  });
+
+  it("re-queues an overdue draft after administrator reject", async () => {
+    const asOf = new Date("2026-11-24T00:00:00.000Z");
+
+    // Clear leftovers from earlier cases so this cycle can be re-drafted.
+    await prisma.emailJob.updateMany({
+      where: {
+        status: {
+          in: ["PENDING", "AWAITING_APPROVAL", "APPROVED", "SENDING"],
+        },
+        scheduledEvent: {
+          type: "OVERDUE_PAYMENT_EMAIL",
+          entityId: cycleId,
+        },
+      },
+      data: { status: "CANCELLED" },
+    });
+    await prisma.scheduledEvent.updateMany({
+      where: {
+        type: "OVERDUE_PAYMENT_EMAIL",
+        entityId: cycleId,
+        status: { in: ["PENDING", "PROCESSING", "AWAITING_APPROVAL", "APPROVED"] },
+      },
+      data: { status: "CANCELLED" },
+    });
+
+    const before = await prisma.scheduledEvent.count({
+      where: { type: "OVERDUE_PAYMENT_EMAIL", entityId: cycleId },
+    });
+    await scheduleOverduePaymentDrafts(prisma, { asOf });
+    const createdEvent = await prisma.scheduledEvent.findFirstOrThrow({
+      where: {
+        type: "OVERDUE_PAYMENT_EMAIL",
+        entityId: cycleId,
+        status: "PENDING",
+      },
+      orderBy: { createdAt: "desc" },
+    });
+
+    await processScheduledEvent(prisma, {
+      workerId: `test-${suffix}-reject-process`,
+      event: createdEvent,
+    });
+    const draft = await prisma.emailJob.findFirstOrThrow({
+      where: {
+        scheduledEventId: createdEvent.id,
+        status: "AWAITING_APPROVAL",
+      },
+    });
+    await rejectEmailJob(prisma, {
+      emailJobId: draft.id,
+      rejectedById: adminId,
+      reason: "Need different wording",
+    });
+
+    await scheduleOverduePaymentDrafts(prisma, { asOf });
+    const after = await prisma.scheduledEvent.count({
+      where: { type: "OVERDUE_PAYMENT_EMAIL", entityId: cycleId },
+    });
+    // One event for the rejected draft + one replacement after reject.
+    expect(after).toBe(before + 2);
   });
 
   it("does not re-send after SUCCESS attempt when job crashes mid-flight", async () => {
@@ -491,5 +627,61 @@ describe("Phase 7 jobs & email", () => {
       },
     });
     expect(open).toBe(0);
+  });
+
+  it("skips maintenance due reminders while the agreement is paused", async () => {
+    const client = await prisma.client.create({
+      data: {
+        name: `Paused Client ${suffix}`,
+        email: `paused-${suffix}@example.com`,
+      },
+    });
+    const project = await prisma.project.create({
+      data: {
+        clientId: client.id,
+        name: `Paused Project ${suffix}`,
+        agreedPrice: "500.00",
+        currencyCode: "ETB",
+      },
+    });
+    const pausedAgreement = await prisma.maintenanceAgreement.create({
+      data: {
+        projectId: project.id,
+        billingFrequency: "MONTHLY",
+        amount: "50.00",
+        currencyCode: "ETB",
+        startDate: new Date("2026-01-01T00:00:00.000Z"),
+        status: "PAUSED",
+      },
+    });
+    const pausedCycle = await prisma.maintenanceBillingCycle.create({
+      data: {
+        maintenanceAgreementId: pausedAgreement.id,
+        periodStart: new Date("2026-12-01T00:00:00.000Z"),
+        periodEnd: new Date("2026-12-31T00:00:00.000Z"),
+        dueDate: new Date("2026-12-22T00:00:00.000Z"),
+        amount: "50.00",
+        currencyCode: "ETB",
+        status: "PENDING",
+      },
+    });
+
+    const created = await scheduleMaintenanceDueReminders(prisma, {
+      asOf: new Date("2026-12-21T00:00:00.000Z"),
+    });
+    expect(created).toBe(0);
+
+    const events = await prisma.scheduledEvent.count({
+      where: {
+        entityId: pausedCycle.id,
+        type: "MAINTENANCE_DUE_REMINDER",
+      },
+    });
+    expect(events).toBe(0);
+
+    await prisma.maintenanceBillingCycle.delete({ where: { id: pausedCycle.id } });
+    await prisma.maintenanceAgreement.delete({ where: { id: pausedAgreement.id } });
+    await prisma.project.delete({ where: { id: project.id } });
+    await prisma.client.delete({ where: { id: client.id } });
   });
 });

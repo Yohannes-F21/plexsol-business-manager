@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import {
   useMutation,
   useQueries,
@@ -39,8 +39,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
+import { CurrencySelect } from "@/components/ui/currency-select";
+import { Combobox } from "@/components/ui/combobox";
 import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -51,8 +52,14 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import {
+  UsdEtbRateFields,
+  type FxMode,
+} from "@/components/fx/usd-etb-rate-fields";
 import { paymentMethodsApi } from "@/features/payment-methods/api";
 import { ApiError } from "@/lib/api";
+import { comboboxField } from "@/lib/combobox-field";
+import { toastError, toastSuccess } from "@/lib/toast";
 import {
   daysUntil,
   formatDate,
@@ -123,12 +130,32 @@ function ServiceMark({ name }: { name: string }) {
   );
 }
 
+const SUBSCRIPTION_STATUS_VALUES = new Set([
+  "all",
+  "ACTIVE",
+  "EXPIRING_SOON",
+  "EXPIRED",
+]);
+
+function subscriptionStatusFromParam(value: string | null): string {
+  if (value && SUBSCRIPTION_STATUS_VALUES.has(value)) return value;
+  return "all";
+}
+
 export function SubscriptionsPage() {
   const queryClient = useQueryClient();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState("");
-  const [status, setStatus] = useState("all");
+  const [status, setStatus] = useState(() =>
+    subscriptionStatusFromParam(searchParams.get("status")),
+  );
   const [categoryId, setCategoryId] = useState("all");
   const [page, setPage] = useState(1);
+
+  useEffect(() => {
+    const next = subscriptionStatusFromParam(searchParams.get("status"));
+    setStatus((current) => (current === next ? current : next));
+  }, [searchParams]);
   const [formOpen, setFormOpen] = useState(false);
   const [renewOpen, setRenewOpen] = useState(false);
   const [editing, setEditing] = useState<Subscription | null>(null);
@@ -136,6 +163,7 @@ export function SubscriptionsPage() {
   const [deleting, setDeleting] = useState<Subscription | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [renewError, setRenewError] = useState<string | null>(null);
+  const [renewFxMode, setRenewFxMode] = useState<FxMode>("cbe");
 
   const listQuery = useQuery({
     queryKey: ["subscriptions", { search, status, categoryId, page }],
@@ -233,15 +261,23 @@ export function SubscriptionsPage() {
   const needsFx = renewCurrency !== "ETB";
 
   const ratesQuery = useQuery({
-    queryKey: ["exchange-rates", renewCurrency],
+    queryKey: ["exchange-rates", "USD", "ETB"],
     queryFn: () =>
       listExchangeRates({
-        fromCurrencyCode: renewCurrency,
+        fromCurrencyCode: "USD",
         toCurrencyCode: "ETB",
-        pageSize: 20,
+        pageSize: 30,
       }),
     enabled: renewOpen && needsFx,
   });
+
+  const cbeRates = useMemo(
+    () =>
+      (ratesQuery.data?.data ?? []).filter(
+        (rate) => (rate.source ?? "").toLowerCase() === "cbe",
+      ),
+    [ratesQuery.data],
+  );
 
   const saveMutation = useMutation({
     mutationFn: async (values: SubscriptionCreateInput) => {
@@ -255,6 +291,7 @@ export function SubscriptionsPage() {
       return subscriptionsApi.create(payload);
     },
     onSuccess: async () => {
+      toastSuccess(editing ? "Subscription updated" : "Subscription created");
       setFormOpen(false);
       setEditing(null);
       await queryClient.invalidateQueries({ queryKey: ["subscriptions"] });
@@ -272,6 +309,7 @@ export function SubscriptionsPage() {
     mutationFn: async (values: RenewalFormValues) => {
       if (!renewing) throw new Error("No subscription selected");
       const currency = values.currencyCode.toUpperCase();
+      const useCbe = currency !== "ETB" && renewFxMode === "cbe";
       return confirmRenewal(renewing.id, {
         renewedAt: values.renewedAt,
         newExpirationDate: values.newExpirationDate,
@@ -279,13 +317,13 @@ export function SubscriptionsPage() {
         currencyCode: currency,
         amountEtb:
           currency === "ETB" ? undefined : values.amountEtb || undefined,
-        exchangeRateId:
-          currency === "ETB" ? null : values.exchangeRateId || null,
+        exchangeRateId: useCbe ? values.exchangeRateId || null : null,
         paymentMethodId: values.paymentMethodId || null,
         notes: values.notes || null,
       });
     },
     onSuccess: async () => {
+      toastSuccess("Subscription renewed");
       setRenewOpen(false);
       setRenewing(null);
       await queryClient.invalidateQueries({ queryKey: ["subscriptions"] });
@@ -301,8 +339,12 @@ export function SubscriptionsPage() {
   const deleteMutation = useMutation({
     mutationFn: (id: string) => subscriptionsApi.remove(id),
     onSuccess: async () => {
+      toastSuccess("Subscription deleted");
       setDeleting(null);
       await queryClient.invalidateQueries({ queryKey: ["subscriptions"] });
+    },
+    onError: (error) => {
+      toastError(error);
     },
   });
 
@@ -356,6 +398,7 @@ export function SubscriptionsPage() {
   const openRenew = (item: Subscription) => {
     setRenewing(item);
     setRenewError(null);
+    setRenewFxMode("cbe");
     const nextYear = new Date(item.expirationDate);
     nextYear.setFullYear(nextYear.getFullYear() + 1);
     renewForm.reset({
@@ -438,6 +481,18 @@ export function SubscriptionsPage() {
               onClick={() => {
                 setStatus(tab.value);
                 setPage(1);
+                setSearchParams(
+                  (prev) => {
+                    const params = new URLSearchParams(prev);
+                    if (tab.value === "all") {
+                      params.delete("status");
+                    } else {
+                      params.set("status", tab.value);
+                    }
+                    return params;
+                  },
+                  { replace: true },
+                );
               }}
               className={cn(
                 "relative px-3 py-2.5 text-sm font-medium transition-colors duration-150",
@@ -466,21 +521,21 @@ export function SubscriptionsPage() {
         }}
         searchPlaceholder="Search subscription, software, or vendor…"
         filters={
-          <Select
+          <Combobox
             value={categoryId}
-            onChange={(event) => {
-              setCategoryId(event.target.value);
+            onChange={(value) => {
+              setCategoryId(value);
               setPage(1);
             }}
             className="w-44"
-          >
-            <option value="all">Category: All</option>
-            {categories.map((category) => (
-              <option key={category.id} value={category.id}>
-                {category.name}
-              </option>
-            ))}
-          </Select>
+            options={[
+              { value: "all", label: "Category: All" },
+              ...categories.map((category) => ({
+                value: category.id,
+                label: category.name,
+              })),
+            ]}
+          />
         }
       />
 
@@ -578,33 +633,36 @@ export function SubscriptionsPage() {
                       </Badge>
                     </TableCell>
                     <TableCell className="pr-5 text-right md:pr-6">
-                      <div className="flex justify-end gap-1">
+                      <div className="flex justify-end gap-0.5">
                         <Button
                           type="button"
                           variant="ghost"
-                          size="icon"
+                          size="icon-sm"
+                          title="Confirm renewal"
                           aria-label={`Renew ${item.name}`}
                           onClick={() => openRenew(item)}
                         >
-                          <RefreshCw className="size-5" strokeWidth={1.75} />
+                          <RefreshCw strokeWidth={1.75} />
                         </Button>
                         <Button
                           type="button"
                           variant="ghost"
-                          size="icon"
+                          size="icon-sm"
+                          title="Edit subscription"
                           aria-label={`Edit ${item.name}`}
                           onClick={() => openEdit(item)}
                         >
-                          <Pencil className="size-5" strokeWidth={1.75} />
+                          <Pencil strokeWidth={1.75} />
                         </Button>
                         <Button
                           type="button"
                           variant="ghost"
-                          size="icon"
+                          size="icon-sm"
+                          title="Delete subscription"
                           aria-label={`Delete ${item.name}`}
                           onClick={() => setDeleting(item)}
                         >
-                          <Trash2 className="size-5" strokeWidth={1.75} />
+                          <Trash2 strokeWidth={1.75} />
                         </Button>
                       </div>
                     </TableCell>
@@ -656,23 +714,25 @@ export function SubscriptionsPage() {
                 <Input id="vendor" {...form.register("vendor")} />
               </FormField>
               <FormField label="Category" htmlFor="categoryId">
-                <Select
+                <Combobox
                   id="categoryId"
                   value={form.watch("categoryId") ?? ""}
-                  onChange={(event) =>
+                  onChange={(value) =>
                     form.setValue(
                       "categoryId",
-                      event.target.value ? event.target.value : null,
+                      value || null,
+                      { shouldDirty: true, shouldValidate: true },
                     )
                   }
-                >
-                  <option value="">Uncategorized</option>
-                  {categories.map((category) => (
-                    <option key={category.id} value={category.id}>
-                      {category.name}
-                    </option>
-                  ))}
-                </Select>
+                  onBlur={() => void form.trigger("categoryId")}
+                  options={[
+                    { value: "", label: "Uncategorized" },
+                    ...categories.map((category) => ({
+                      value: category.id,
+                      label: category.name,
+                    })),
+                  ]}
+                />
               </FormField>
             </div>
             <div className="grid gap-4 sm:grid-cols-3">
@@ -684,18 +744,21 @@ export function SubscriptionsPage() {
                 <Input id="amount" className="tabular-nums" {...form.register("amount")} />
               </FormField>
               <FormField label="Currency" htmlFor="currencyCode">
-                <Input
+                <CurrencySelect
                   id="currencyCode"
-                  maxLength={3}
-                  {...form.register("currencyCode")}
+                  {...comboboxField(form, "currencyCode")}
                 />
               </FormField>
               <FormField label="Billing period" htmlFor="billingPeriod">
-                <Select id="billingPeriod" {...form.register("billingPeriod")}>
-                  <option value="MONTHLY">Monthly</option>
-                  <option value="YEARLY">Yearly</option>
-                  <option value="CUSTOM">Custom</option>
-                </Select>
+                <Combobox
+                  id="billingPeriod"
+                  {...comboboxField(form, "billingPeriod")}
+                  options={[
+                    { value: "MONTHLY", label: "Monthly" },
+                    { value: "YEARLY", label: "Yearly" },
+                    { value: "CUSTOM", label: "Custom" },
+                  ]}
+                />
               </FormField>
             </div>
             <div className="grid gap-4 sm:grid-cols-3">
@@ -722,12 +785,16 @@ export function SubscriptionsPage() {
                 />
               </FormField>
               <FormField label="Status" htmlFor="status">
-                <Select id="status" {...form.register("status")}>
-                  <option value="ACTIVE">Active</option>
-                  <option value="EXPIRING_SOON">Expiring soon</option>
-                  <option value="EXPIRED">Expired</option>
-                  <option value="CANCELLED">Cancelled</option>
-                </Select>
+                <Combobox
+                  id="status"
+                  {...comboboxField(form, "status")}
+                  options={[
+                    { value: "ACTIVE", label: "Active" },
+                    { value: "EXPIRING_SOON", label: "Expiring soon" },
+                    { value: "EXPIRED", label: "Expired" },
+                    { value: "CANCELLED", label: "Cancelled" },
+                  ]}
+                />
               </FormField>
             </div>
             <FormField label="URL" htmlFor="url">
@@ -811,60 +878,57 @@ export function SubscriptionsPage() {
                 />
               </FormField>
               <FormField label="Currency" htmlFor="renewCurrency">
-                <Input
+                <CurrencySelect
                   id="renewCurrency"
-                  maxLength={3}
-                  {...renewForm.register("currencyCode")}
+                  {...comboboxField(renewForm, "currencyCode")}
                 />
               </FormField>
             </div>
             {needsFx ? (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <FormField
-                  label="Amount in ETB"
-                  htmlFor="amountEtb"
-                  error={renewForm.formState.errors.amountEtb?.message}
-                  hint="Required for non-ETB renewals unless you pick a rate"
-                >
-                  <Input
-                    id="amountEtb"
-                    className="tabular-nums"
-                    {...renewForm.register("amountEtb")}
-                  />
-                </FormField>
-                <FormField
-                  label="Exchange rate"
-                  htmlFor="exchangeRateId"
-                  hint="Optional if ETB amount is entered"
-                >
-                  <Select
-                    id="exchangeRateId"
-                    {...renewForm.register("exchangeRateId")}
-                  >
-                    <option value="">Select rate (optional)</option>
-                    {(ratesQuery.data?.data ?? []).map((rate) => (
-                      <option key={rate.id} value={rate.id}>
-                        1 {rate.fromCurrencyCode} = {rate.rate}{" "}
-                        {rate.toCurrencyCode} (
-                        {new Date(rate.effectiveAt).toISOString().slice(0, 10)})
-                      </option>
-                    ))}
-                  </Select>
-                </FormField>
-              </div>
+              <UsdEtbRateFields
+                mode={renewFxMode}
+                onModeChange={(mode) => {
+                  setRenewFxMode(mode);
+                  if (mode === "manual") {
+                    renewForm.setValue("exchangeRateId", "", {
+                      shouldDirty: true,
+                    });
+                  }
+                }}
+                rates={cbeRates}
+                ratesLoading={ratesQuery.isLoading}
+                exchangeRateId={renewForm.watch("exchangeRateId") ?? ""}
+                onExchangeRateIdChange={(id) =>
+                  renewForm.setValue("exchangeRateId", id, {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  })
+                }
+                amount={renewForm.watch("amount") ?? ""}
+                amountEtb={renewForm.watch("amountEtb") ?? ""}
+                onAmountEtbChange={(value) =>
+                  renewForm.setValue("amountEtb", value, {
+                    shouldDirty: true,
+                    shouldValidate: true,
+                  })
+                }
+                amountEtbError={
+                  renewForm.formState.errors.amountEtb?.message
+                }
+              />
             ) : null}
             <FormField label="Payment method" htmlFor="paymentMethodId">
-              <Select
+              <Combobox
                 id="paymentMethodId"
-                {...renewForm.register("paymentMethodId")}
-              >
-                <option value="">Unspecified</option>
-                {methods.map((method) => (
-                  <option key={method.id} value={method.id}>
-                    {method.name}
-                  </option>
-                ))}
-              </Select>
+                {...comboboxField(renewForm, "paymentMethodId")}
+                options={[
+                  { value: "", label: "Unspecified" },
+                  ...methods.map((method) => ({
+                    value: method.id,
+                    label: method.name,
+                  })),
+                ]}
+              />
             </FormField>
             <FormField label="Notes" htmlFor="renewNotes">
               <Textarea id="renewNotes" {...renewForm.register("notes")} />

@@ -1,11 +1,18 @@
 import type { PrismaClient, ScheduledEvent } from "@prisma/client";
 import { money } from "../money.js";
 import { startOfUtcDay } from "../finance/dates.js";
+import { resolveSubscriptionReminderRecipients } from "./subscription-recipients.js";
 
 type Db = PrismaClient;
 
 export type EligibilityResult =
-  | { ok: true; toEmail: string; vars: Record<string, string> }
+  | {
+      ok: true;
+      toEmail: string;
+      /** When set (subscription reminders), one email job is created per address. */
+      toEmails?: string[];
+      vars: Record<string, string>;
+    }
   | { ok: false; reason: string };
 
 function payloadOf(event: ScheduledEvent): Record<string, unknown> {
@@ -34,18 +41,15 @@ export async function revalidateScheduledEvent(
       return { ok: false, reason: "Expiration changed — reminder obsolete" };
     }
 
-    const admin = await db.user.findFirst({
-      where: { role: "ADMIN", isActive: true },
-      orderBy: { createdAt: "asc" },
-    });
-    const toEmail = admin?.email;
-    if (!toEmail) {
-      return { ok: false, reason: "No admin email recipient configured" };
+    const toEmails = await resolveSubscriptionReminderRecipients(db);
+    if (toEmails.length === 0) {
+      return { ok: false, reason: "No subscription reminder recipients configured" };
     }
 
     return {
       ok: true,
-      toEmail,
+      toEmail: toEmails[0]!,
+      toEmails,
       vars: {
         subscription_name: subscription.name,
         expiration_date: actual,
@@ -66,6 +70,9 @@ export async function revalidateScheduledEvent(
     });
     if (!cycle || cycle.status === "CANCELLED" || cycle.status === "PAID") {
       return { ok: false, reason: "Billing cycle settled or missing" };
+    }
+    if (cycle.agreement.status !== "ACTIVE") {
+      return { ok: false, reason: "Maintenance agreement is not active" };
     }
     const outstanding = money(cycle.amount).sub(money(cycle.amountAllocated));
     if (outstanding.lte(0)) {
@@ -88,7 +95,7 @@ export async function revalidateScheduledEvent(
     const instructions =
       typeof paymentInstructions?.value === "string"
         ? paymentInstructions.value
-        : "Please settle the outstanding balance using your usual payment method.";
+        : "Kindly settle the outstanding balance using your usual payment method with Plexsol Technologies, and include the project name as the payment reference.";
 
     return {
       ok: true,

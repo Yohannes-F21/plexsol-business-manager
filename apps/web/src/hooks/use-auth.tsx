@@ -17,6 +17,7 @@ import {
   loginRequest,
   logoutRequest,
 } from "@/lib/auth-api";
+import { toastSuccess } from "@/lib/toast";
 
 type AuthContextValue = {
   user: PublicUser | null;
@@ -58,6 +59,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logoutMutation = useMutation({
     mutationFn: logoutRequest,
     onSuccess: () => {
+      toastSuccess("Signed out");
       queryClient.setQueryData(["auth", "me"], null);
       queryClient.clear();
     },

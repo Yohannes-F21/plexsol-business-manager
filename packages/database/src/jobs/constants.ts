@@ -10,11 +10,19 @@ export const DEFAULT_WORKER_LEASE_MS = 60_000;
 /** Backoff seconds before retry after temporary email failures (attempt 1→2, 2→3). */
 export const EMAIL_RETRY_BACKOFF_SECONDS = [60, 300] as const;
 
+/** Always included on subscription reminder sends (in addition to every active admin). */
+export const DEFAULT_SUBSCRIPTION_REMINDER_EMAIL =
+  "plexsoltechnologies@gmail.com";
+
 export const TEMPLATE_KEYS = {
   subscriptionReminder: "subscription_reminder",
   maintenanceDue: "maintenance_due_reminder",
   overduePayment: "overdue_payment",
+  passwordReset: "password_reset",
 } as const;
+
+/** Password reset token lifetime. */
+export const PASSWORD_RESET_TTL_MS = 60 * 60 * 1000;
 
 export const ENTITY = {
   subscription: "Subscription",

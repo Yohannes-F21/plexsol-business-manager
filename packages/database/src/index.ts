@@ -27,5 +27,7 @@ export * from "./finance/payments.js";
 export * from "./finance/billing-cycles.js";
 export * from "./finance/balances.js";
 export * from "./finance/dates.js";
+export * from "./finance/cbe-exchange-rates.js";
 export * from "./jobs/index.js";
 export * from "./reports/index.js";
+export * from "./users/create-admin.js";

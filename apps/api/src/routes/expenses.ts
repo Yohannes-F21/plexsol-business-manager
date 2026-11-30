@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { money, prisma, type Prisma } from "@plexsol/database";
+import { convertAmount, money, prisma, type Prisma } from "@plexsol/database";
 import {
   expenseCreateSchema,
   expenseListQuerySchema,
@@ -89,27 +89,51 @@ export function createExpensesRouter(env: ApiEnv): Router {
       }
 
       const amount = money(body.amount);
-      const amountEtb =
+      const currencyCode = body.currencyCode ?? "ETB";
+      let amountEtb =
         body.amountEtb != null
           ? money(body.amountEtb)
-          : body.currencyCode === "ETB" || !body.currencyCode
+          : currencyCode === "ETB"
             ? amount
             : null;
+      let exchangeRateId = body.exchangeRateId ?? null;
+
+      if (!amountEtb && exchangeRateId) {
+        const rate = await prisma.exchangeRate.findUnique({
+          where: { id: exchangeRateId },
+        });
+        if (
+          !rate ||
+          rate.fromCurrencyCode !== currencyCode ||
+          rate.toCurrencyCode !== "ETB"
+        ) {
+          throw new HttpError(
+            "Exchange rate must convert expense currency to ETB",
+            400,
+            "validation_error",
+          );
+        }
+        amountEtb = convertAmount(amount, money(rate.rate));
+      }
+
       if (!amountEtb) {
         throw new HttpError(
-          "amountEtb is required for non-ETB expenses",
+          "amountEtb or exchangeRateId is required for non-ETB expenses",
           400,
           "validation_error",
         );
+      }
+      if (currencyCode === "ETB") {
+        exchangeRateId = null;
       }
 
       const item = await prisma.expense.create({
         data: {
           categoryId: body.categoryId,
           amount,
-          currencyCode: body.currencyCode ?? "ETB",
+          currencyCode,
           amountEtb,
-          exchangeRateId: body.exchangeRateId ?? null,
+          exchangeRateId,
           description: body.description,
           incurredAt,
           paymentMethodId: body.paymentMethodId ?? null,

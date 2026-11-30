@@ -74,6 +74,7 @@ const FIXTURES_BY_PERIOD: Record<string, FixtureBundle> = {
         title: "3 subscriptions expiring soon",
         detail: "Due within 7 days",
         severity: "action",
+        href: "/subscriptions?status=EXPIRING_SOON",
       },
       {
         id: "att-2",
@@ -81,6 +82,7 @@ const FIXTURES_BY_PERIOD: Record<string, FixtureBundle> = {
         title: "2 maintenance payments due tomorrow",
         detail: "Total: ETB 400.00",
         severity: "action",
+        href: "/maintenance?tab=cycles&cycleStatus=OVERDUE",
       },
       {
         id: "att-3",
@@ -88,6 +90,7 @@ const FIXTURES_BY_PERIOD: Record<string, FixtureBundle> = {
         title: "2 overdue payment emails",
         detail: "Awaiting administrator approval",
         severity: "pending",
+        href: "/notifications?tab=approval",
       },
       {
         id: "att-4",
@@ -95,6 +98,7 @@ const FIXTURES_BY_PERIOD: Record<string, FixtureBundle> = {
         title: "1 failed email (retrying)",
         detail: "Temporary failure — attempt 2 of 3",
         severity: "retrying",
+        href: "/notifications?tab=failed",
       },
     ],
     summaries: [
@@ -244,6 +248,7 @@ const FIXTURES_BY_PERIOD: Record<string, FixtureBundle> = {
         title: "1 subscription expiring soon",
         detail: "Due within 14 days",
         severity: "action",
+        href: "/subscriptions?status=EXPIRING_SOON",
       },
       {
         id: "att-d2",
@@ -251,6 +256,7 @@ const FIXTURES_BY_PERIOD: Record<string, FixtureBundle> = {
         title: "1 maintenance payment due",
         detail: "Total: ETB 200.00",
         severity: "pending",
+        href: "/maintenance?tab=cycles&cycleStatus=OVERDUE",
       },
     ],
     summaries: [
@@ -384,6 +390,7 @@ const FIXTURES_BY_PERIOD: Record<string, FixtureBundle> = {
         title: "1 failed email (retrying)",
         detail: "Temporary failure — attempt 1 of 3",
         severity: "retrying",
+        href: "/notifications?tab=failed",
       },
     ],
     summaries: [

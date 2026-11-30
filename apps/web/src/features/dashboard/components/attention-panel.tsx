@@ -27,12 +27,9 @@ export function AttentionPanel({ items }: AttentionPanelProps) {
         <CardTitle className="text-base font-semibold leading-6">
           Upcoming &amp; Attention
         </CardTitle>
-        <Link
-          to="/notifications"
-          className="text-sm font-medium text-primary transition-colors duration-150 hover:text-primary-hover"
-        >
-          View All →
-        </Link>
+        {items.length > 0 ? (
+          <p className="text-xs text-muted-foreground">Click an item to open</p>
+        ) : null}
       </CardHeader>
       <CardContent className="pt-0">
         {items.length === 0 ? (
@@ -44,29 +41,31 @@ export function AttentionPanel({ items }: AttentionPanelProps) {
         ) : (
           <ul className="divide-y divide-divider">
             {items.map((item) => (
-              <li
-                key={item.id}
-                className="flex items-start justify-between gap-3 py-3.5 first:pt-0 last:pb-0"
-              >
-                <div className="min-w-0 space-y-0.5">
-                  <p className="text-xs font-medium leading-[18px] text-muted-foreground">
-                    {item.category}
-                  </p>
-                  <p className="text-sm font-medium leading-5 text-foreground">
-                    {item.title}
-                  </p>
-                  <p className="text-xs leading-[18px] text-muted-foreground">
-                    {item.detail}
-                  </p>
-                </div>
-                <span
-                  className={cn(
-                    "shrink-0 rounded-full px-2.5 py-1 text-xs font-medium leading-[18px]",
-                    badgeStyles[item.severity],
-                  )}
+              <li key={item.id} className="first:pt-0 last:pb-0">
+                <Link
+                  to={item.href}
+                  className="flex items-start justify-between gap-3 py-3.5 transition-colors duration-150 hover:bg-muted/40 -mx-2 rounded-md px-2"
                 >
-                  {badgeLabels[item.severity]}
-                </span>
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-xs font-medium leading-[18px] text-muted-foreground">
+                      {item.category}
+                    </p>
+                    <p className="text-sm font-medium leading-5 text-foreground">
+                      {item.title}
+                    </p>
+                    <p className="text-xs leading-[18px] text-muted-foreground">
+                      {item.detail}
+                    </p>
+                  </div>
+                  <span
+                    className={cn(
+                      "shrink-0 rounded-full px-2.5 py-1 text-xs font-medium leading-[18px]",
+                      badgeStyles[item.severity],
+                    )}
+                  >
+                    {badgeLabels[item.severity]}
+                  </span>
+                </Link>
               </li>
             ))}
           </ul>

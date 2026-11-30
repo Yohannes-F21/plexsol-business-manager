@@ -16,6 +16,7 @@ const projectStatusVariant: Record<
 > = {
   IN_PROGRESS: "success",
   COMPLETED: "default",
+  DELIVERED: "success",
   ON_HOLD: "warning",
   CANCELLED: "muted",
 };
@@ -72,7 +73,7 @@ export function ProjectDetailPage() {
         />
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:gap-5">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 xl:gap-5">
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-medium text-muted-foreground">
@@ -83,8 +84,28 @@ export function ProjectDetailPage() {
             <p className="text-[28px] font-bold leading-9 tracking-tight tabular-nums text-foreground">
               {formatMoney(project.agreedPrice, project.currencyCode)}
             </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-sm font-medium text-muted-foreground">
+              Remaining balance
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="pt-0">
+            <p className="text-[28px] font-bold leading-9 tracking-tight tabular-nums text-foreground">
+              {formatMoney(
+                project.remainingBalance ?? project.agreedPrice,
+                project.currencyCode,
+              )}
+            </p>
             <p className="mt-1 text-xs leading-[18px] text-muted-foreground">
-              Independent of payment allocation status
+              After{" "}
+              {formatMoney(
+                project.amountAllocated ?? "0",
+                project.currencyCode,
+              )}{" "}
+              allocated
             </p>
           </CardContent>
         </Card>
@@ -106,7 +127,16 @@ export function ProjectDetailPage() {
               <p>—</p>
             )}
             <p className="text-muted-foreground">
-              {project.client?.company ?? ""}
+              {project.client?.clientType === "COMPANY"
+                ? [
+                    project.client.contactPerson,
+                    project.client.tinNumber
+                      ? `TIN ${project.client.tinNumber}`
+                      : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : "Individual"}
             </p>
           </CardContent>
         </Card>

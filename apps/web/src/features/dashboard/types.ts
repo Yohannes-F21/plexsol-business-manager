@@ -40,6 +40,8 @@ export type AttentionItem = {
   title: string;
   detail: string;
   severity: AttentionSeverity;
+  /** Destination for this operational alert (domain page or notifications tab). */
+  href: string;
 };
 
 export type StatusSummary = {

@@ -3,10 +3,12 @@ import {
   approveEmailJob,
   prisma,
   rejectEmailJob,
+  updateEmailJobDraft,
 } from "@plexsol/database";
 import {
   emailJobListQuerySchema,
   emailJobRejectSchema,
+  emailJobUpdateDraftSchema,
   type ApiEnv,
 } from "@plexsol/shared";
 import {
@@ -24,10 +26,23 @@ function mapApprovalError(error: unknown): HttpError {
   if (/not found/i.test(message)) {
     return new HttpError(message, 404, "not_found");
   }
-  if (/cannot be approved|cannot be cancelled/i.test(message)) {
+  if (
+    /cannot be approved|cannot be cancelled|cannot be edited/i.test(message)
+  ) {
     return new HttpError(message, 409, "conflict");
   }
   return new HttpError(message, 400, "validation_error");
+}
+
+async function loadEmailJob(id: string) {
+  return prisma.emailJob.findUnique({
+    where: { id },
+    include: {
+      attempts: { orderBy: { attemptNumber: "asc" as const } },
+      scheduledEvent: true,
+      approvedBy: { select: { id: true, name: true, email: true } },
+    },
+  });
 }
 
 export function createEmailJobsRouter(env: ApiEnv): Router {
@@ -91,6 +106,30 @@ export function createEmailJobsRouter(env: ApiEnv): Router {
     }),
   );
 
+  router.patch(
+    "/:id",
+    requireRole("ADMIN"),
+    asyncHandler(async (req, res) => {
+      const id = paramId(req);
+      const body = parseBody(emailJobUpdateDraftSchema, req.body ?? {});
+      try {
+        await updateEmailJobDraft(prisma, {
+          emailJobId: id,
+          actorUserId: req.user!.id,
+          toEmail: body.toEmail,
+          subject: body.subject,
+          bodyHtml: body.bodyHtml,
+          bodyText: body.bodyText,
+        });
+        const full = await loadEmailJob(id);
+        if (!full) throw new HttpError("Email job not found", 404, "not_found");
+        res.json({ data: full });
+      } catch (error) {
+        throw mapApprovalError(error);
+      }
+    }),
+  );
+
   router.post(
     "/:id/approve",
     requireRole("ADMIN"),
@@ -101,14 +140,8 @@ export function createEmailJobsRouter(env: ApiEnv): Router {
           emailJobId: id,
           approvedById: req.user!.id,
         });
-        const full = await prisma.emailJob.findUniqueOrThrow({
-          where: { id: updated.id },
-          include: {
-            attempts: true,
-            scheduledEvent: true,
-            approvedBy: { select: { id: true, name: true, email: true } },
-          },
-        });
+        const full = await loadEmailJob(updated.id);
+        if (!full) throw new HttpError("Email job not found", 404, "not_found");
         res.json({ data: full });
       } catch (error) {
         throw mapApprovalError(error);

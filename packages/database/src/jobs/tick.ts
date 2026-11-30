@@ -1,4 +1,6 @@
 import type { PrismaClient } from "@prisma/client";
+import { generateCyclesForActiveAgreements } from "../finance/billing-cycles.js";
+import { syncCbeUsdEtbRates } from "../finance/cbe-exchange-rates.js";
 import {
   claimEmailJobs,
   claimScheduledEvents,
@@ -25,11 +27,15 @@ export type WorkerTickOptions = {
 export type WorkerTickResult = {
   recoveredEvents: number;
   recoveredEmails: number;
+  generatedCycles: number;
+  agreementsProcessed: number;
   scheduledSubscription: number;
   scheduledMaintenanceDue: number;
   scheduledOverdue: number;
   processedEvents: number;
   processedEmails: number;
+  cbeRatesUpserted: number;
+  cbeRatesPruned: number;
 };
 
 export async function runJobsTick(
@@ -43,6 +49,28 @@ export async function runJobsTick(
     workerId: options.workerId,
     now,
   });
+
+  // Create missing periods through today before scheduling reminders.
+  const generated = await generateCyclesForActiveAgreements(db, { asOf: now });
+
+  // Keep a rolling 30-day USD→ETB CBE window (small batch per tick).
+  let cbeSync = {
+    upserted: 0,
+    skippedExisting: 0,
+    missingOrEmpty: 0,
+    pruned: 0,
+    errors: [] as string[],
+  };
+  try {
+    cbeSync = await syncCbeUsdEtbRates(db, {
+      asOf: now,
+      maxFetches: 5,
+    });
+  } catch (error) {
+    cbeSync.errors.push(
+      error instanceof Error ? error.message : "CBE sync failed",
+    );
+  }
 
   const scheduledSubscription = await scheduleDueSubscriptionReminders(db);
   const scheduledMaintenanceDue = await scheduleMaintenanceDueReminders(db, {
@@ -85,6 +113,8 @@ export async function runJobsTick(
     action: "TICK_COMPLETE",
     detail: {
       recovered,
+      generated,
+      cbeSync,
       scheduledSubscription,
       scheduledMaintenanceDue,
       scheduledOverdue,
@@ -96,10 +126,14 @@ export async function runJobsTick(
   return {
     recoveredEvents: recovered.events,
     recoveredEmails: recovered.emails,
+    generatedCycles: generated.createdCount,
+    agreementsProcessed: generated.agreementsProcessed,
     scheduledSubscription,
     scheduledMaintenanceDue,
     scheduledOverdue,
     processedEvents: events.length,
     processedEmails: emails.length,
+    cbeRatesUpserted: cbeSync.upserted,
+    cbeRatesPruned: cbeSync.pruned,
   };
 }

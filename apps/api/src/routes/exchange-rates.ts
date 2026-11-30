@@ -1,5 +1,11 @@
 import { Router } from "express";
-import { prisma, type Prisma } from "@plexsol/database";
+import {
+  CBE_RETENTION_DAYS,
+  CBE_SOURCE,
+  prisma,
+  syncCbeUsdEtbRates,
+  type Prisma,
+} from "@plexsol/database";
 import {
   exchangeRateCreateSchema,
   exchangeRateListQuerySchema,
@@ -55,6 +61,40 @@ export function createExchangeRatesRouter(env: ApiEnv): Router {
     }),
   );
 
+  /**
+   * Pull CBE USD→ETB transactional selling rates for the last 30 days
+   * and prune older CBE rows.
+   */
+  router.post(
+    "/sync",
+    requireRole("ADMIN"),
+    asyncHandler(async (req, res) => {
+      const result = await syncCbeUsdEtbRates(prisma, {
+        maxFetches: CBE_RETENTION_DAYS,
+      });
+
+      await prisma.auditLog.create({
+        data: {
+          actorUserId: req.user!.id,
+          action: "UPDATE",
+          entityType: "ExchangeRate",
+          entityId: "cbe-sync",
+          after: result,
+          reason: "CBE USD/ETB exchange rate sync",
+        },
+      });
+
+      res.json({
+        data: {
+          ...result,
+          source: CBE_SOURCE,
+          retentionDays: CBE_RETENTION_DAYS,
+          rateField: "transactionalSelling",
+        },
+      });
+    }),
+  );
+
   router.get(
     "/:id",
     asyncHandler(async (req, res) => {
@@ -71,8 +111,7 @@ export function createExchangeRatesRouter(env: ApiEnv): Router {
   );
 
   /**
-   * Insert a new historical rate snapshot. Never updates an existing row —
-   * uniqueness on (from, to, effectiveAt) preserves auditability.
+   * Manual snapshot (kept for edge cases). Prefer CBE sync for USD→ETB.
    */
   router.post(
     "/",

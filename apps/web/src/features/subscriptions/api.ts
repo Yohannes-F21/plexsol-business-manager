@@ -114,3 +114,18 @@ export function createExchangeRate(body: {
     body: JSON.stringify(body),
   });
 }
+
+export function syncCbeExchangeRates() {
+  return apiFetch<{
+    data: {
+      upserted: number;
+      skippedExisting: number;
+      missingOrEmpty: number;
+      pruned: number;
+      errors: string[];
+      source: string;
+      retentionDays: number;
+      rateField: string;
+    };
+  }>("/api/exchange-rates/sync", { method: "POST" });
+}

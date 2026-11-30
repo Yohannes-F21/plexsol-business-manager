@@ -24,6 +24,7 @@ const projectStatusVariant: Record<
 > = {
   IN_PROGRESS: "success",
   COMPLETED: "default",
+  DELIVERED: "success",
   ON_HOLD: "warning",
   CANCELLED: "muted",
 };
@@ -71,11 +72,22 @@ export function ClientDetailPage() {
         </Button>
         <PageHeader
           title={client.name}
-          description={client.company ?? "Client detail"}
+          description={
+            client.clientType === "COMPANY" ? "Company client" : "Individual client"
+          }
           actions={
-            <Badge variant={client.isActive ? "success" : "muted"}>
-              {client.isActive ? "Active" : "Inactive"}
-            </Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge
+                variant={
+                  client.clientType === "COMPANY" ? "default" : "muted"
+                }
+              >
+                {client.clientType === "COMPANY" ? "Company" : "Individual"}
+              </Badge>
+              <Badge variant={client.isActive ? "success" : "muted"}>
+                {client.isActive ? "Active" : "Inactive"}
+              </Badge>
+            </div>
           }
         />
       </div>
@@ -88,6 +100,14 @@ export function ClientDetailPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 text-sm pt-0">
+            {client.clientType === "COMPANY" && client.contactPerson ? (
+              <p className="font-medium text-foreground">
+                {client.contactPerson}
+              </p>
+            ) : null}
+            {client.clientType === "COMPANY" && client.tinNumber ? (
+              <p className="text-muted-foreground">TIN {client.tinNumber}</p>
+            ) : null}
             <p className="flex items-center gap-2 text-foreground">
               <Mail className="size-3.5 text-muted-foreground" strokeWidth={1.75} />
               {client.email ?? "No email"}

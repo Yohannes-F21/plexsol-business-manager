@@ -1,13 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import {
-  useMutation,
-  useQueries,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueries, useQuery } from "@tanstack/react-query";
 import {
   CircleDollarSign,
   Eye,
@@ -16,27 +9,14 @@ import {
   Receipt,
   Wallet,
 } from "lucide-react";
-import {
-  clientPaymentCreateSchema,
-  type ClientPaymentCreateInput,
-} from "@plexsol/shared";
-import { FormField } from "@/components/crud/form-field";
 import { ListToolbar } from "@/components/crud/list-toolbar";
 import { PageHeader } from "@/components/crud/page-header";
 import { PaginationBar } from "@/components/crud/pagination-bar";
 import { SummaryCard } from "@/components/crud/summary-card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
-import { Input } from "@/components/ui/input";
-import { Select } from "@/components/ui/select";
+import { Combobox } from "@/components/ui/combobox";
 import { Spinner } from "@/components/ui/spinner";
 import {
   Table,
@@ -46,13 +26,9 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Textarea } from "@/components/ui/textarea";
 import { clientsApi } from "@/features/clients/api";
-import { paymentMethodsApi } from "@/features/payment-methods/api";
 import { fetchReport } from "@/features/reports/api";
-import { listExchangeRates } from "@/features/subscriptions/api";
-import { ApiError } from "@/lib/api";
-import { formatDate, formatMoney, toDateInputValue } from "@/lib/format";
+import { formatDate, formatMoney } from "@/lib/format";
 import { paymentsApi, type ClientPayment } from "./api";
 
 function currentMonthId() {
@@ -77,12 +53,9 @@ function allocationState(payment: ClientPayment) {
 }
 
 export function PaymentsPage() {
-  const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
   const [clientFilter, setClientFilter] = useState("all");
   const [page, setPage] = useState(1);
-  const [formOpen, setFormOpen] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
 
   const listQuery = useQuery({
     queryKey: ["payments", { search, clientFilter, page }],
@@ -121,71 +94,7 @@ export function PaymentsPage() {
     queryFn: () => clientsApi.list({ pageSize: 100, isActive: "true" }),
   });
 
-  const methodsQuery = useQuery({
-    queryKey: ["payment-methods"],
-    queryFn: () => paymentMethodsApi.list({ pageSize: 100 }),
-  });
-
-  const form = useForm<ClientPaymentCreateInput>({
-    resolver: zodResolver(clientPaymentCreateSchema) as never,
-    defaultValues: {
-      clientId: "",
-      amount: "",
-      currencyCode: "ETB",
-      amountEtb: "",
-      exchangeRateId: null,
-      paymentMethodId: null,
-      paidAt: toDateInputValue(new Date()),
-      reference: "",
-      notes: "",
-    },
-  });
-
-  const currency = (form.watch("currencyCode") || "ETB").toUpperCase();
-  const needsFx = currency !== "ETB";
-
-  const ratesQuery = useQuery({
-    queryKey: ["exchange-rates", currency],
-    queryFn: () =>
-      listExchangeRates({
-        fromCurrencyCode: currency,
-        toCurrencyCode: "ETB",
-        pageSize: 20,
-      }),
-    enabled: formOpen && needsFx,
-  });
-
-  const saveMutation = useMutation({
-    mutationFn: (values: ClientPaymentCreateInput) =>
-      paymentsApi.create({
-        ...values,
-        currencyCode: values.currencyCode?.toUpperCase() ?? "ETB",
-        amountEtb:
-          (values.currencyCode ?? "ETB").toUpperCase() === "ETB"
-            ? undefined
-            : values.amountEtb || undefined,
-        exchangeRateId:
-          (values.currencyCode ?? "ETB").toUpperCase() === "ETB"
-            ? null
-            : values.exchangeRateId || null,
-      }),
-    onSuccess: async () => {
-      setFormOpen(false);
-      await queryClient.invalidateQueries({ queryKey: ["payments"] });
-      await queryClient.invalidateQueries({ queryKey: ["reports"] });
-    },
-    onError: (error) => {
-      setFormError(
-        error instanceof ApiError ? error.message : "Unable to record payment",
-      );
-    },
-  });
-
   const clients = useMemo(() => clientsQuery.data?.data ?? [], [clientsQuery.data]);
-  const methods = useMemo(
-    () => (methodsQuery.data?.data ?? []).filter((m) => m.isActive),
-    [methodsQuery.data],
-  );
   const items = listQuery.data?.data ?? [];
   const meta = listQuery.data?.meta;
 
@@ -219,31 +128,17 @@ export function PaymentsPage() {
   const periodIncome = reportQuery.data?.data?.totals.incomeEtb ?? null;
   const periodLabel = reportQuery.data?.data?.period.label ?? "This period";
 
-  const openCreate = () => {
-    setFormError(null);
-    form.reset({
-      clientId: clients[0]?.id ?? "",
-      amount: "",
-      currencyCode: "ETB",
-      amountEtb: "",
-      exchangeRateId: null,
-      paymentMethodId: null,
-      paidAt: toDateInputValue(new Date()),
-      reference: "",
-      notes: "",
-    });
-    setFormOpen(true);
-  };
-
   return (
     <div className="mx-auto max-w-[1400px] space-y-6">
       <PageHeader
         title="Payments"
         description="Client receipts, allocations, and balances."
         actions={
-          <Button type="button" onClick={openCreate}>
-            <Plus className="size-5" />
-            New Receipt
+          <Button asChild>
+            <Link to="/payments/new">
+              <Plus className="size-5" />
+              New Receipt
+            </Link>
           </Button>
         }
       />
@@ -305,21 +200,21 @@ export function PaymentsPage() {
         }}
         searchPlaceholder="Search reference, notes, or client…"
         filters={
-          <Select
+          <Combobox
             value={clientFilter}
-            onChange={(event) => {
-              setClientFilter(event.target.value);
+            onChange={(value) => {
+              setClientFilter(value);
               setPage(1);
             }}
             className="w-48"
-          >
-            <option value="all">All clients</option>
-            {clients.map((client) => (
-              <option key={client.id} value={client.id}>
-                {client.name}
-              </option>
-            ))}
-          </Select>
+            options={[
+              { value: "all", label: "All clients" },
+              ...clients.map((client) => ({
+                value: client.id,
+                label: client.name,
+              })),
+            ]}
+          />
         }
       />
 
@@ -332,9 +227,11 @@ export function PaymentsPage() {
           title="No payments yet"
           description="Record a client receipt, then allocate it to obligations."
           action={
-            <Button type="button" onClick={openCreate}>
-              <Plus className="size-5" />
-              New Receipt
+            <Button asChild>
+              <Link to="/payments/new">
+                <Plus className="size-5" />
+                New Receipt
+              </Link>
             </Button>
           }
         />
@@ -406,12 +303,13 @@ export function PaymentsPage() {
                       <Button
                         type="button"
                         variant="ghost"
-                        size="icon"
+                        size="icon-sm"
                         asChild
+                        title="View payment"
                         aria-label={`View ${receiptLabel}`}
                       >
                         <Link to={`/payments/${payment.id}`}>
-                          <Eye className="size-5" strokeWidth={1.75} />
+                          <Eye strokeWidth={1.75} />
                         </Link>
                       </Button>
                     </TableCell>
@@ -432,118 +330,6 @@ export function PaymentsPage() {
           ) : null}
         </div>
       )}
-
-      <Dialog open={formOpen} onOpenChange={setFormOpen}>
-        <DialogContent className="max-w-xl">
-          <DialogHeader>
-            <DialogTitle>Record payment</DialogTitle>
-            <DialogDescription>
-              Income is counted once on the receipt. Allocate separately to
-              projects or billing cycles.
-            </DialogDescription>
-          </DialogHeader>
-          <form
-            className="space-y-4"
-            onSubmit={form.handleSubmit((values) => {
-              setFormError(null);
-              saveMutation.mutate(values);
-            })}
-            noValidate
-          >
-            <FormField label="Client" htmlFor="clientId">
-              <Select id="clientId" {...form.register("clientId")}>
-                <option value="">Select client</option>
-                {clients.map((client) => (
-                  <option key={client.id} value={client.id}>
-                    {client.name}
-                  </option>
-                ))}
-              </Select>
-            </FormField>
-            <div className="grid gap-4 sm:grid-cols-3">
-              <FormField label="Amount" htmlFor="amount">
-                <Input id="amount" {...form.register("amount")} />
-              </FormField>
-              <FormField label="Currency" htmlFor="currencyCode">
-                <Input
-                  id="currencyCode"
-                  maxLength={3}
-                  {...form.register("currencyCode")}
-                />
-              </FormField>
-              <FormField label="Paid on" htmlFor="paidAt">
-                <Input id="paidAt" type="date" {...form.register("paidAt")} />
-              </FormField>
-            </div>
-            {needsFx ? (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <FormField label="Amount in ETB" htmlFor="amountEtb">
-                  <Input id="amountEtb" {...form.register("amountEtb")} />
-                </FormField>
-                <FormField label="Exchange rate" htmlFor="exchangeRateId">
-                  <Select
-                    id="exchangeRateId"
-                    value={form.watch("exchangeRateId") ?? ""}
-                    onChange={(event) =>
-                      form.setValue(
-                        "exchangeRateId",
-                        event.target.value || null,
-                      )
-                    }
-                  >
-                    <option value="">Select rate (optional)</option>
-                    {(ratesQuery.data?.data ?? []).map((rate) => (
-                      <option key={rate.id} value={rate.id}>
-                        1 {rate.fromCurrencyCode} = {rate.rate} ETB
-                      </option>
-                    ))}
-                  </Select>
-                </FormField>
-              </div>
-            ) : null}
-            <FormField label="Payment method" htmlFor="paymentMethodId">
-              <Select
-                id="paymentMethodId"
-                value={form.watch("paymentMethodId") ?? ""}
-                onChange={(event) =>
-                  form.setValue("paymentMethodId", event.target.value || null)
-                }
-              >
-                <option value="">Unspecified</option>
-                {methods.map((method) => (
-                  <option key={method.id} value={method.id}>
-                    {method.name}
-                  </option>
-                ))}
-              </Select>
-            </FormField>
-            <FormField label="Reference" htmlFor="reference">
-              <Input id="reference" {...form.register("reference")} />
-            </FormField>
-            <FormField label="Notes" htmlFor="notes">
-              <Textarea id="notes" {...form.register("notes")} />
-            </FormField>
-            {formError ? (
-              <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
-                {formError}
-              </p>
-            ) : null}
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setFormOpen(false)}
-              >
-                Cancel
-              </Button>
-              <Button type="submit" disabled={saveMutation.isPending}>
-                {saveMutation.isPending ? <Spinner className="size-4" /> : null}
-                Save receipt
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

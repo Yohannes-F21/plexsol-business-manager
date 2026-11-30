@@ -19,7 +19,7 @@ The worker **must** run as a long-lived process (never serverless on a request t
 
 1. Neon project with pooled `DATABASE_URL` and (recommended) direct `DIRECT_URL` for migrations.
 2. Node.js 20.19+ / 22.x for local builds; Docker optional for image deploys.
-3. Strong `SESSION_SECRET` (≥16 chars) and production `CORS_ORIGIN` matching the web origin.
+3. Strong `SESSION_SECRET` (≥16 chars) and production `CORS_ORIGIN` / `APP_WEB_URL` matching the web origin.
 4. SMTP credentials only if you want real email delivery (otherwise console transport).
 
 ## Environment variables
@@ -32,6 +32,7 @@ See root [`.env.example`](../.env.example). Production checklist:
 | `DIRECT_URL` | Recommended | Neon direct URL for `prisma migrate deploy` |
 | `SESSION_SECRET` | Yes (API) | Unique per environment; never commit |
 | `CORS_ORIGIN` | Yes (API) | Exact web origin, e.g. `https://app.example.com` |
+| `APP_WEB_URL` | Yes (API) | Public web URL used in password-reset email links (same as web origin in production) |
 | `VITE_API_URL` | Yes (web build) | Public API origin baked into the SPA |
 | `WORKER_ENABLED` | Yes | `true` in production |
 | `WORKER_HEALTH_PORT` | Recommended | e.g. `4010` for probes |

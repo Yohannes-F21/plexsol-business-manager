@@ -1,7 +1,7 @@
-import { CalendarDays, CircleHelp, ChevronDown } from "lucide-react";
+import { CircleHelp } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Combobox } from "@/components/ui/combobox";
 import type { DashboardPeriod } from "../types";
-import { cn } from "@/lib/utils";
 
 type DashboardHeaderProps = {
   periods: DashboardPeriod[];
@@ -29,29 +29,17 @@ export function DashboardHeader({
       </div>
 
       <div className="flex flex-wrap items-center gap-2">
-        <label className="relative inline-flex items-center">
+        <label htmlFor="dashboard-period" className="inline-flex items-center">
           <span className="sr-only">Reporting period</span>
-          <CalendarDays
-            className="pointer-events-none absolute left-3 size-5 text-muted-foreground"
-            strokeWidth={1.75}
-          />
-          <select
-            className={cn(
-              "h-11 min-w-[148px] appearance-none rounded-[10px] border border-border bg-card py-2 pl-10 pr-10 text-sm font-medium text-foreground",
-              "transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-            )}
+          <Combobox
+            id="dashboard-period"
+            className="min-w-[148px]"
             value={selected?.id}
-            onChange={(event) => onPeriodChange(event.target.value)}
-          >
-            {periods.map((period) => (
-              <option key={period.id} value={period.id}>
-                {period.label}
-              </option>
-            ))}
-          </select>
-          <ChevronDown
-            className="pointer-events-none absolute right-3 size-5 text-muted-foreground"
-            aria-hidden="true"
+            onChange={onPeriodChange}
+            options={periods.map((period) => ({
+              value: period.id,
+              label: period.label,
+            }))}
           />
         </label>
 

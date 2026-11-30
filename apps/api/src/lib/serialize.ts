@@ -20,7 +20,11 @@ export function serializeMoneyFields<T extends Record<string, unknown>>(
 }
 
 export function serializeProject(row: Record<string, unknown>) {
-  return serializeMoneyFields(row, ["agreedPrice"]);
+  return serializeMoneyFields(row, [
+    "agreedPrice",
+    "amountAllocated",
+    "remainingBalance",
+  ]);
 }
 
 export function serializeSubscription(row: Record<string, unknown>) {

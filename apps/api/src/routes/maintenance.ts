@@ -1,7 +1,9 @@
 import { Router } from "express";
 import {
+  cancelAgreementBillingReminders,
   generateBillingCycles,
   prisma,
+  syncFutureUnpaidCyclesFromAgreement,
   type Prisma,
 } from "@plexsol/database";
 import {
@@ -139,6 +141,13 @@ export function createMaintenanceRouter(env: ApiEnv): Router {
         where: { id: body.projectId },
       });
       if (!project) throw new HttpError("Project not found", 404, "not_found");
+      if (project.status !== "DELIVERED") {
+        throw new HttpError(
+          "Maintenance agreements can only be created for delivered projects",
+          400,
+          "validation_error",
+        );
+      }
 
       const startDate = toDate(body.startDate);
       if (!startDate) {
@@ -196,7 +205,15 @@ export function createMaintenanceRouter(env: ApiEnv): Router {
       });
       if (!existing) throw new HttpError("Agreement not found", 404, "not_found");
 
-      const item = await prisma.maintenanceAgreement.update({
+      // Any commercial-term field in the patch is treated as a forward-looking change.
+      const termsChanged =
+        body.amount !== undefined ||
+        body.currencyCode !== undefined ||
+        body.billingFrequency !== undefined ||
+        body.startDate !== undefined ||
+        body.endDate !== undefined;
+
+      await prisma.maintenanceAgreement.update({
         where: { id },
         data: {
           ...(body.billingFrequency !== undefined
@@ -206,13 +223,50 @@ export function createMaintenanceRouter(env: ApiEnv): Router {
           ...(body.currencyCode !== undefined
             ? { currencyCode: body.currencyCode }
             : {}),
-          ...(body.startDate !== undefined
+          ...(body.startDate !== undefined && body.startDate !== null
             ? { startDate: toDate(body.startDate) ?? undefined }
             : {}),
           ...(body.endDate !== undefined ? { endDate: toDate(body.endDate) } : {}),
           ...(body.status !== undefined ? { status: body.status } : {}),
           ...(body.notes !== undefined ? { notes: body.notes } : {}),
         },
+      });
+
+      // Commercial-term edits apply forward only: sync unpaid future PENDING cycles.
+      if (
+        body.amount !== undefined ||
+        body.currencyCode !== undefined
+      ) {
+        await syncFutureUnpaidCyclesFromAgreement(prisma, {
+          agreementId: id,
+        });
+      }
+
+      // Pause/end: stop new reminders. Resume / term change on ACTIVE: catch up cycles.
+      if (body.status !== undefined && body.status !== existing.status) {
+        if (body.status === "PAUSED" || body.status === "ENDED") {
+          await cancelAgreementBillingReminders(prisma, id);
+        }
+      }
+
+      const nextStatus = body.status ?? existing.status;
+      if (
+        nextStatus === "ACTIVE" &&
+        (termsChanged ||
+          (body.status !== undefined && body.status !== existing.status))
+      ) {
+        try {
+          await generateBillingCycles(prisma, {
+            agreementId: id,
+            actorUserId: req.user?.id,
+          });
+        } catch (error) {
+          throw mapMaintenanceError(error);
+        }
+      }
+
+      const full = await prisma.maintenanceAgreement.findUniqueOrThrow({
+        where: { id },
         include: {
           project: { include: { client: true } },
           _count: { select: { billingCycles: true } },
@@ -221,7 +275,7 @@ export function createMaintenanceRouter(env: ApiEnv): Router {
 
       res.json({
         data: serializeMaintenanceAgreement(
-          item as unknown as Record<string, unknown>,
+          full as unknown as Record<string, unknown>,
         ),
       });
     }),
@@ -264,6 +318,33 @@ export function createMaintenanceRouter(env: ApiEnv): Router {
         ...(query.status ? { status: query.status } : {}),
         ...(query.clientId
           ? { agreement: { project: { clientId: query.clientId } } }
+          : {}),
+        ...(query.search
+          ? {
+              OR: [
+                {
+                  agreement: {
+                    notes: { contains: query.search, mode: "insensitive" },
+                  },
+                },
+                {
+                  agreement: {
+                    project: {
+                      name: { contains: query.search, mode: "insensitive" },
+                    },
+                  },
+                },
+                {
+                  agreement: {
+                    project: {
+                      client: {
+                        name: { contains: query.search, mode: "insensitive" },
+                      },
+                    },
+                  },
+                },
+              ],
+            }
           : {}),
       };
 

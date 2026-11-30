@@ -69,10 +69,27 @@ export async function cancelSubscriptionReminders(
   }
 }
 
+/** Cancel due / overdue reminders for every cycle on a paused or ended agreement. */
+export async function cancelAgreementBillingReminders(
+  db: Db,
+  agreementId: string,
+): Promise<void> {
+  const cycles = await db.maintenanceBillingCycle.findMany({
+    where: { maintenanceAgreementId: agreementId },
+    select: { id: true },
+  });
+  for (const cycle of cycles) {
+    await cancelBillingCycleReminders(db, cycle.id, {
+      reason: "Cancelled — maintenance agreement paused or ended",
+    });
+  }
+}
+
 /** Cancel maintenance due / overdue reminders when a cycle is settled. */
 export async function cancelBillingCycleReminders(
   db: Db,
   cycleId: string,
+  options?: { reason?: string },
 ): Promise<void> {
   const events = await db.scheduledEvent.findMany({
     where: {
@@ -109,7 +126,8 @@ export async function cancelBillingCycleReminders(
         claimedBy: null,
         claimedAt: null,
         leaseExpiresAt: null,
-        lastError: "Cancelled — billing cycle settled",
+        lastError:
+          options?.reason ?? "Cancelled — billing cycle settled",
       },
     });
     for (const job of emailJobs) {
