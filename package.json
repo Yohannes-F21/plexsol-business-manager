@@ -9,7 +9,7 @@
     "node": ">=20.19.0"
   },
   "scripts": {
-    "postinstall": "pnpm --filter @plexsol/shared build",
+    "postinstall": "node ./scripts/postinstall.mjs",
     "dev": "pnpm run --parallel --filter @plexsol/web --filter @plexsol/api --filter @plexsol/worker dev",
     "dev:web": "pnpm --filter @plexsol/web dev",
     "dev:api": "pnpm --filter @plexsol/api dev",
