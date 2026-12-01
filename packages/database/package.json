@@ -16,7 +16,7 @@
     "prisma"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "node ./scripts/run-prisma.mjs generate && tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "eslint src tests prisma/seed.ts --max-warnings=0",
     "clean": "rimraf dist *.tsbuildinfo",
