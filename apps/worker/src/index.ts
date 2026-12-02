@@ -1,6 +1,6 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { config as loadEnv } from "dotenv";
 import { loadWorkerEnv } from "./env.js";
 import { startWorkerHealthServer } from "./health.js";
 import { runWorkerTick } from "./tick.js";
@@ -10,7 +10,9 @@ const rootEnv = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "../../../.env",
 );
-loadEnv({ path: rootEnv });
+if (fs.existsSync(rootEnv)) {
+  process.loadEnvFile(rootEnv);
+}
 
 const env = loadWorkerEnv();
 

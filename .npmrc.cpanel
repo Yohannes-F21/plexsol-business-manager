@@ -1,0 +1,6 @@
+# Copy over `.npmrc` on cPanel only (nested workspace symlinks often fail there):
+#   cp .npmrc.cpanel .npmrc
+node-linker=hoisted
+shamefully-hoist=true
+strict-peer-dependencies=false
+auto-install-peers=true

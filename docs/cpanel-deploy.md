@@ -13,7 +13,13 @@ This app is a **pnpm monorepo**. On cPanel you typically host:
 
 cPanel **requires a unique Application root per Node app**. API and worker cannot share one folder. Use two directories (two clones, or a clone + a copy).
 
-Repo `.npmrc` uses `node-linker=hoisted` so install works on cPanel (nested pnpm symlinks often fail).
+On cPanel only, use the hoisted install layout so nested pnpm symlinks do not fail:
+
+```bash
+cp .npmrc.cpanel .npmrc
+```
+
+Keep the default repo `.npmrc` on your PC (isolated linker).
 
 ---
 
