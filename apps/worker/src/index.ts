@@ -34,6 +34,7 @@ const healthPort =
 const healthServer = startWorkerHealthServer(healthPort);
 
 let tickInFlight = false;
+let interval: ReturnType<typeof setInterval> | undefined;
 
 const schedule = async () => {
   if (tickInFlight) {
@@ -45,13 +46,31 @@ const schedule = async () => {
     await runWorkerTick(env);
   } catch (error) {
     console.error("[worker] Tick failed:", error);
+    // Prisma Rust panics leave the engine dead; only a process restart recovers.
+    const name =
+      error && typeof error === "object" && "name" in error
+        ? String((error as { name?: string }).name)
+        : "";
+    const message = error instanceof Error ? error.message : String(error);
+    if (
+      name === "PrismaClientRustPanicError" ||
+      message.includes("timer has gone away") ||
+      message.includes("PrismaClientRustPanicError")
+    ) {
+      console.error(
+        "[worker] Non-recoverable Prisma engine panic — exiting so the host can restart the process",
+      );
+      if (interval) clearInterval(interval);
+      healthServer?.close();
+      process.exit(1);
+    }
   } finally {
     tickInFlight = false;
   }
 };
 
 void schedule();
-const interval = setInterval(() => {
+interval = setInterval(() => {
   void schedule();
 }, env.WORKER_POLL_INTERVAL_MS);
 

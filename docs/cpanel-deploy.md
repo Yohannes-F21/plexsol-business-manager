@@ -296,8 +296,10 @@ Upload **contents** of `apps/web/dist/` (includes `.htaccess` from `apps/web/pub
 
 | Symptom | Likely cause | What to do |
 | --- | --- | --- |
-| `P1001` on migrate/API/worker | Host blocks outbound `5432` | Migrate from local; ask host to allow Neon; or move API/worker to a host with Postgres egress |
-| Works on PC, fails on cPanel | Firewall / IP restrictions | Confirm Neon is active; check server `DATABASE_URL` |
+| `P1001` on migrate | Host/network cannot reach Neon | Migrate from local; confirm outbound `5432` |
+| API `/health` ok but `/health/ready` down | DB/Prisma issue (not “API down”) | Check `DATABASE_URL`; restart Node app after Prisma panics |
+| Worker log: `PANIC: timer has gone away` / `PrismaClientRustPanicError` | Query engine died (often after a bad tick); **not recoverable in-process** | Fully **Restart** the worker Node app; use `sslmode=require` without `channel_binding=require`; keep poll ≥15s; if it repeats under LVE, host worker elsewhere |
+| Works on PC, fails on cPanel | Firewall / bad URL / panicked engine | Confirm Neon URL; restart apps; test `/health/ready` |
 | Wrong DB | Stale `.env` | Align Node UI env with Neon console |
 
 API and worker **must** reach Neon at runtime. Static web on cPanel is fine either way.
