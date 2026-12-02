@@ -217,11 +217,17 @@ cPanel Node UI env vars also work and override `.env` when set. Minimum:
 | `DATABASE_URL` | Yes | Same Neon DB as API (must exist in UI **or** root `.env`) |
 | `WORKER_ENABLED` | Yes | `true` (if `false`, the process exits immediately) |
 | `WORKER_POLL_INTERVAL_MS` | Optional | e.g. `15000` |
-| `WORKER_HEALTH_PORT` | Optional | Used only when cPanel `PORT` is unset; on cPanel the app listens on `PORT` automatically (after deploying a build that includes that behavior) |
+| `WORKER_HEALTH_PORT` | Recommended on cPanel | Set equal to cPanel’s **`PORT`** (see below) so `/health` works on the public URL |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | Optional | Real email; leave host empty for console |
 | `EMAIL_FROM` | Optional | From address |
 
-Restart the worker app.
+**LiteSpeed cPanel note (`lsnode`)**
+
+On this host the worker runs as `lsnode`. LiteSpeed injects `LSNODE_SOCKET` and **rewrites** Node’s `server.listen()` onto that Unix socket. Official pattern is `server.listen()` (no port) or `listen(PORT)` when set — do **not** unlink/bind the socket path yourself (that causes **503**).
+
+`echo $PORT` in SSH is often empty — that is normal.
+
+Restart the worker app after uploading a fresh `apps/worker/dist`. Confirm logs show `Health listening`.
 
 #### Why `https://…workers…/health` returns 503
 

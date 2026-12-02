@@ -1,5 +1,4 @@
 import { createServer, type Server } from "node:http";
-import { prisma } from "@plexsol/database";
 import {
   healthResponseSchema,
   readinessResponseSchema,
@@ -9,17 +8,16 @@ const VERSION = process.env.npm_package_version ?? "0.1.0";
 
 /**
  * Lightweight health HTTP server for managed hosting probes.
- * Does not share Express — worker remains a separate process.
+ *
+ * LiteSpeed `lsnode` intercepts Node `listen()` and binds the CloudLinux
+ * Unix socket (`LSNODE_SOCKET`). Prefer empty/`PORT` listen — do not unlink
+ * or manually bind the socket path (that breaks the proxy → 503).
  */
-export function startWorkerHealthServer(port: number): Server | null {
-  if (!port || port <= 0) {
-    return null;
-  }
-
+export function startWorkerHealthServer(port: number): Server {
   const server = createServer(async (req, res) => {
     const url = req.url?.split("?")[0] ?? "/";
 
-    if (url === "/health") {
+    if (url === "/health" || url === "/") {
       const payload = healthResponseSchema.parse({
         status: "ok",
         service: "plexsol-worker",
@@ -35,6 +33,7 @@ export function startWorkerHealthServer(port: number): Server | null {
       let database: "up" | "down" = "down";
       let detail: string | undefined;
       try {
+        const { prisma } = await import("@plexsol/database");
         await prisma.$queryRaw`SELECT 1`;
         database = "up";
       } catch (error) {
@@ -60,9 +59,31 @@ export function startWorkerHealthServer(port: number): Server | null {
     res.end(JSON.stringify({ error: "not_found" }));
   });
 
-  server.listen(port, "0.0.0.0", () => {
-    console.log(`[worker] Health listening on http://0.0.0.0:${port}/health`);
+  server.on("error", (error) => {
+    console.error("[worker] Health server error:", error);
   });
+
+  const onListening = () => {
+    const addr = server.address();
+    console.log(
+      `[worker] Health listening (${typeof addr === "string" ? addr : JSON.stringify(addr)})`,
+    );
+  };
+
+  // LiteSpeed docs: `server.listen()` with no args — LS replaces TCP with the
+  // auto-generated Unix socket. PORT is used when present (some hosts).
+  if (process.env.LSNODE_SOCKET || process.env.PORT) {
+    const bindPort = Number(process.env.PORT);
+    if (Number.isFinite(bindPort) && bindPort > 0) {
+      server.listen(bindPort, onListening);
+    } else {
+      server.listen(onListening);
+    }
+  } else if (port > 0) {
+    server.listen(port, "0.0.0.0", onListening);
+  } else {
+    server.listen(onListening);
+  }
 
   return server;
 }

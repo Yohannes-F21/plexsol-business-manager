@@ -3,7 +3,6 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadWorkerEnv } from "./env.js";
 import { startWorkerHealthServer } from "./health.js";
-import { runWorkerTick } from "./tick.js";
 
 // Match API: load monorepo root `.env` when cPanel UI env vars are not set.
 const rootEnv = path.resolve(
@@ -25,14 +24,12 @@ console.log(
   `[worker] Plexsol Business Manager worker started (poll every ${env.WORKER_POLL_INTERVAL_MS}ms)`,
 );
 
-// cPanel / Passenger injects PORT and proxies the Application URL to it.
-// Prefer that over WORKER_HEALTH_PORT so https://worker-host/health works.
+// Bind HTTP first (LiteSpeed needs listen() before Prisma/tick work).
 const cpanelPort = Number(process.env.PORT);
 const healthPort =
   Number.isFinite(cpanelPort) && cpanelPort > 0
     ? cpanelPort
     : env.WORKER_HEALTH_PORT;
-
 const healthServer = startWorkerHealthServer(healthPort);
 
 let tickInFlight = false;
@@ -45,6 +42,8 @@ const schedule = async () => {
 
   tickInFlight = true;
   try {
+    // Lazy-load so /health can answer even if Prisma native engine misbehaves.
+    const { runWorkerTick } = await import("./tick.js");
     await runWorkerTick(env);
   } catch (error) {
     console.error("[worker] Tick failed:", error);
@@ -63,7 +62,7 @@ const schedule = async () => {
         "[worker] Non-recoverable Prisma engine panic — exiting so the host can restart the process",
       );
       if (interval) clearInterval(interval);
-      healthServer?.close();
+      healthServer.close();
       process.exit(1);
     }
   } finally {
@@ -78,8 +77,8 @@ interval = setInterval(() => {
 
 const shutdown = (signal: string) => {
   console.log(`[worker] Received ${signal}, shutting down...`);
-  clearInterval(interval);
-  healthServer?.close();
+  if (interval) clearInterval(interval);
+  healthServer.close();
   process.exit(0);
 };
 
