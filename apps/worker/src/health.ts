@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import { createServer, type Server } from "node:http";
 import { prisma } from "@plexsol/database";
 import {
@@ -9,10 +10,14 @@ const VERSION = process.env.npm_package_version ?? "0.1.0";
 
 /**
  * Lightweight health HTTP server for managed hosting probes.
- * Does not share Express — worker remains a separate process.
+ * LiteSpeed cPanel (`lsnode`) proxies via `LSNODE_SOCKET` (Unix socket), not `PORT`.
  */
 export function startWorkerHealthServer(port: number): Server | null {
-  if (!port || port <= 0) {
+  const socketPath = process.env.LSNODE_SOCKET?.trim();
+  if (!socketPath && (!port || port <= 0)) {
+    console.warn(
+      "[worker] Health server disabled — set LSNODE_SOCKET (LiteSpeed) or WORKER_HEALTH_PORT / PORT",
+    );
     return null;
   }
 
@@ -60,9 +65,28 @@ export function startWorkerHealthServer(port: number): Server | null {
     res.end(JSON.stringify({ error: "not_found" }));
   });
 
-  server.listen(port, "0.0.0.0", () => {
-    console.log(`[worker] Health listening on http://0.0.0.0:${port}/health`);
-  });
+  if (socketPath) {
+    try {
+      if (fs.existsSync(socketPath)) {
+        fs.unlinkSync(socketPath);
+      }
+    } catch {
+      // LiteSpeed may own the path; continue and let listen fail loudly if needed.
+    }
+
+    server.listen(socketPath, () => {
+      try {
+        fs.chmodSync(socketPath, 0o777);
+      } catch {
+        // Non-fatal on some hosts.
+      }
+      console.log(`[worker] Health listening on unix:${socketPath}`);
+    });
+  } else {
+    server.listen(port, "0.0.0.0", () => {
+      console.log(`[worker] Health listening on http://0.0.0.0:${port}/health`);
+    });
+  }
 
   return server;
 }

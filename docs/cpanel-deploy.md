@@ -217,11 +217,21 @@ cPanel Node UI env vars also work and override `.env` when set. Minimum:
 | `DATABASE_URL` | Yes | Same Neon DB as API (must exist in UI **or** root `.env`) |
 | `WORKER_ENABLED` | Yes | `true` (if `false`, the process exits immediately) |
 | `WORKER_POLL_INTERVAL_MS` | Optional | e.g. `15000` |
-| `WORKER_HEALTH_PORT` | Optional | Used only when cPanel `PORT` is unset; on cPanel the app listens on `PORT` automatically (after deploying a build that includes that behavior) |
+| `WORKER_HEALTH_PORT` | Recommended on cPanel | Set equal to cPanel’s **`PORT`** (see below) so `/health` works on the public URL |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | Optional | Real email; leave host empty for console |
 | `EMAIL_FROM` | Optional | From address |
 
-Restart the worker app.
+**LiteSpeed cPanel note (`lsnode`)**
+
+On this host the worker runs as `lsnode` and LiteSpeed proxies via a **Unix socket**, not `PORT`:
+
+```text
+LSNODE_SOCKET=/usr/local/lsws/extapp-sock/APVH_….sock
+```
+
+`echo $PORT` in SSH is often empty — that is normal. Deploy a worker build that listens on `LSNODE_SOCKET` (see `apps/worker` health server). You do **not** need `WORKER_HEALTH_PORT` for the public workers URL in that setup.
+
+Restart the worker app after uploading the new `apps/worker/dist`.
 
 #### Why `https://…workers…/health` returns 503
 

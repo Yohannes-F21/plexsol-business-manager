@@ -25,8 +25,7 @@ console.log(
   `[worker] Plexsol Business Manager worker started (poll every ${env.WORKER_POLL_INTERVAL_MS}ms)`,
 );
 
-// cPanel / Passenger injects PORT and proxies the Application URL to it.
-// Prefer that over WORKER_HEALTH_PORT so https://worker-host/health works.
+// LiteSpeed cPanel sets LSNODE_SOCKET (preferred). Otherwise PORT / WORKER_HEALTH_PORT.
 const cpanelPort = Number(process.env.PORT);
 const healthPort =
   Number.isFinite(cpanelPort) && cpanelPort > 0
