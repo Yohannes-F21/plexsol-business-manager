@@ -57,7 +57,8 @@ Documented variables (see `.env.example`):
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | worker | Optional SMTP transport (console fallback when host empty) |
 | `EMAIL_FROM` | worker | From address for outbound email |
 
-Full production notes: [`docs/deployment.md`](docs/deployment.md).
+Full production notes: [`docs/deployment.md`](docs/deployment.md).  
+cPanel API / monorepo hosting: [`docs/cpanel-deploy.md`](docs/cpanel-deploy.md).
 
 ## Getting started
 

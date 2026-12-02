@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@plexsol/database": "workspace:*",
-    "@plexsol/shared": "workspace:*"
+    "@plexsol/shared": "workspace:*",
+    "dotenv": "^16.6.1"
   },
   "devDependencies": {
     "tsx": "^4.20.6",

@@ -66,6 +66,10 @@ Services:
 - Worker health → host `:4010`
 - Web → host `:8080`
 
+## cPanel (shared hosting)
+
+For Setup Node.js App + static web upload (pnpm via `npx`, hoisted install, migrate-from-local when Neon is blocked), see **[`docs/cpanel-deploy.md`](./cpanel-deploy.md)**.
+
 ## Managed platforms (Render / Railway / Fly-style)
 
 Create **three** services from the same repo:

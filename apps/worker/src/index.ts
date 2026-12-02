@@ -1,6 +1,16 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { config as loadEnv } from "dotenv";
 import { loadWorkerEnv } from "./env.js";
 import { startWorkerHealthServer } from "./health.js";
 import { runWorkerTick } from "./tick.js";
+
+// Match API: load monorepo root `.env` when cPanel UI env vars are not set.
+const rootEnv = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../../.env",
+);
+loadEnv({ path: rootEnv });
 
 const env = loadWorkerEnv();
 
@@ -13,7 +23,15 @@ console.log(
   `[worker] Plexsol Business Manager worker started (poll every ${env.WORKER_POLL_INTERVAL_MS}ms)`,
 );
 
-const healthServer = startWorkerHealthServer(env.WORKER_HEALTH_PORT);
+// cPanel / Passenger injects PORT and proxies the Application URL to it.
+// Prefer that over WORKER_HEALTH_PORT so https://worker-host/health works.
+const cpanelPort = Number(process.env.PORT);
+const healthPort =
+  Number.isFinite(cpanelPort) && cpanelPort > 0
+    ? cpanelPort
+    : env.WORKER_HEALTH_PORT;
+
+const healthServer = startWorkerHealthServer(healthPort);
 
 let tickInFlight = false;
 
